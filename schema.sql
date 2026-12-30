@@ -218,3 +218,130 @@ SELECT
     fc.relationship
 FROM family_children fc
 JOIN families f ON f.id = fc.family_id;
+
+CREATE TABLE IF NOT EXISTS privacy_meta (
+    id       INTEGER PRIMARY KEY CHECK (id = 1),
+    revision INTEGER NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO privacy_meta (id, revision) VALUES (1, 0);
+
+CREATE TRIGGER IF NOT EXISTS trg_priv_rev_persons_ins AFTER INSERT ON persons
+BEGIN
+    UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_priv_rev_persons_upd AFTER UPDATE ON persons
+BEGIN
+    UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_priv_rev_persons_del AFTER DELETE ON persons
+BEGIN
+    UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_priv_rev_families_ins AFTER INSERT ON families
+BEGIN
+    UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_priv_rev_families_upd AFTER UPDATE ON families
+BEGIN
+    UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_priv_rev_families_del AFTER DELETE ON families
+BEGIN
+    UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_priv_rev_family_children_ins AFTER INSERT ON family_children
+BEGIN
+    UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_priv_rev_family_children_upd AFTER UPDATE ON family_children
+BEGIN
+    UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_priv_rev_family_children_del AFTER DELETE ON family_children
+BEGIN
+    UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_priv_rev_media_ins AFTER INSERT ON media
+BEGIN
+    UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_priv_rev_media_upd AFTER UPDATE ON media
+BEGIN
+    UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_priv_rev_media_del AFTER DELETE ON media
+BEGIN
+    UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_priv_rev_person_media_ins AFTER INSERT ON person_media
+BEGIN
+    UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_priv_rev_person_media_upd AFTER UPDATE ON person_media
+BEGIN
+    UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_priv_rev_person_media_del AFTER DELETE ON person_media
+BEGIN
+    UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_priv_rev_evidence_ins AFTER INSERT ON evidence
+BEGIN
+    UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_priv_rev_evidence_upd AFTER UPDATE ON evidence
+BEGIN
+    UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_priv_rev_evidence_del AFTER DELETE ON evidence
+BEGIN
+    UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_priv_rev_person_evidence_ins AFTER INSERT ON person_evidence
+BEGIN
+    UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_priv_rev_person_evidence_upd AFTER UPDATE ON person_evidence
+BEGIN
+    UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_priv_rev_person_evidence_del AFTER DELETE ON person_evidence
+BEGIN
+    UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_priv_rev_person_remarks_ins AFTER INSERT ON person_remarks
+BEGIN
+    UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_priv_rev_person_remarks_upd AFTER UPDATE ON person_remarks
+BEGIN
+    UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_priv_rev_person_remarks_del AFTER DELETE ON person_remarks
+BEGIN
+    UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_priv_rev_settings_ins AFTER INSERT ON settings
+BEGIN
+    UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_priv_rev_settings_upd AFTER UPDATE ON settings
+BEGIN
+    UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_priv_rev_settings_del AFTER DELETE ON settings
+BEGIN
+    UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_priv_rev_events_ins AFTER INSERT ON events
+BEGIN
+    UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_priv_rev_events_upd AFTER UPDATE ON events
+BEGIN
+    UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_priv_rev_events_del AFTER DELETE ON events
+BEGIN
+    UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1;
+END;

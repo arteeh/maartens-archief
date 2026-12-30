@@ -481,6 +481,14 @@ qaCancelBtn.addEventListener('click', (e) => {
 // ---------- Data Loading & Layout ----------
 async function fetchTree({ silent = false, refit = false } = {}) {
   const res = await apiFetch('/api/tree');
+  if (res.status === 403) {
+    const errData = await res.json().catch(() => ({}));
+    if (errData?.error === 'password_change_required' || errData?.code === 'MUST_CHANGE_PASSWORD') {
+      promptForcedPasswordChange();
+      return false;
+    }
+    throw new Error(errData?.error || 'HTTP 403');
+  }
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = await res.json();
   state.treeData = data;
@@ -2202,6 +2210,7 @@ function openUploadMediaModal(detail) {
           place: String(fd.get('place') || '').trim(),
           source_url: String(fd.get('source_url') || '').trim(),
           role: fd.get('role') || 'photo',
+          media_type: (fd.get('role') === 'document') ? 'document' : '',
           is_primary: primaryCheck.checked,
         }),
       });
@@ -3615,7 +3624,7 @@ window.addEventListener('keydown', (e) => {
 
 // Live SQLite change polling (detects direct SQL edits immediately!)
 setInterval(async () => {
-  if (document.hidden || !state.version) return;
+  if (document.hidden || !state.version || getAuthState().user?.must_change_password) return;
   try {
     const res = await apiFetch('/api/version');
     if (!res.ok) return;
@@ -3719,19 +3728,30 @@ async function performLogout() {
   showToast(t('auth.signed_out_toast'));
 }
 
+function promptForcedPasswordChange() {
+  openChangePasswordModal({
+    forced: true,
+    onLogout: performLogout,
+    onSuccess: async () => {
+      updateAuthUI();
+      await fetchTree({ silent: true, refit: true });
+    },
+  });
+}
+
 async function handlePostLogin(user) {
   updateAuthUI();
   state.focusId = null;
+  state.selectedId = null;
   state.history = [];
   state.historyIdx = -1;
-  await fetchTree({ silent: true, refit: true });
+  closeInspector();
+  closeQuickAdd();
   if (user?.must_change_password) {
-    openChangePasswordModal({
-      forced: true,
-      onLogout: performLogout,
-      onSuccess: () => updateAuthUI(),
-    });
+    promptForcedPasswordChange();
+    return;
   }
+  await fetchTree({ silent: true, refit: true });
 }
 
 configureAuthCallbacks({
@@ -3746,11 +3766,7 @@ configureAuthCallbacks({
     showToast(t('auth.session_expired_toast'));
   },
   onMustChangePassword: () => {
-    openChangePasswordModal({
-      forced: true,
-      onLogout: performLogout,
-      onSuccess: () => updateAuthUI(),
-    });
+    promptForcedPasswordChange();
   },
 });
 
@@ -3825,14 +3841,11 @@ initI18n()
     const authInfo = await fetchAuthMe();
     updateAuthUI();
     readHash();
-    await fetchTree({ silent: true, refit: true });
     if (authInfo.user?.must_change_password) {
-      openChangePasswordModal({
-        forced: true,
-        onLogout: performLogout,
-        onSuccess: () => updateAuthUI(),
-      });
+      promptForcedPasswordChange();
+      return;
     }
+    await fetchTree({ silent: true, refit: true });
   })
   .catch(err => {
     statsPill.textContent = `Error: ${err.message}`;

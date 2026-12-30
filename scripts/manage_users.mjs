@@ -30,7 +30,7 @@ function usage() {
   console.log(`Usage:
   node scripts/manage_users.mjs create-user --username <name> --role admin|reader [--display-name "..."] [--password-env VAR | --generate] [--must-change]
   node scripts/manage_users.mjs reset-password --username <name> [--password-env VAR | --generate] [--must-change]
-  node scripts/manage_users.mjs create-token --username <name> --label "..." [--expires-days N]
+  node scripts/manage_users.mjs create-token --username <name> --label "..." [--expires-days N | --no-expiry]
   node scripts/manage_users.mjs list-users
 `);
 }
@@ -107,7 +107,7 @@ async function main() {
         actor: null,
         ip: 'cli',
       });
-      console.log(`Password reset for ${existing.username} (all existing sessions revoked)`);
+      console.log(`Password reset for ${existing.username} (all existing sessions and API tokens revoked)`);
       if (generated) {
         console.log(`GENERATED_PASSWORD=${password}`);
       }
@@ -121,7 +121,7 @@ async function main() {
       const res = auth.createToken({
         userId: existing.id,
         label: opts.label || 'CLI Token',
-        expiresInDays: opts['expires-days'] ? Number(opts['expires-days']) : null,
+        expiresInDays: opts['no-expiry'] ? null : (opts['expires-days'] ? Number(opts['expires-days']) : undefined),
         actor: null,
         ip: 'cli',
       });

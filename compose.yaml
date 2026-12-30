@@ -19,6 +19,10 @@ services:
       TZ: "Europe/Amsterdam"
       MAX_CROP_CACHE_MB: "128"
       TRUST_PROXY: "true"
+      # Set to "true" ONLY when all external traffic passes through Cloudflare Tunnel
+      TRUST_CF_HEADERS: "false"
+      # Set to "true" only if all sibling subdomains also serve HTTPS
+      HSTS_INCLUDE_SUBDOMAINS: "false"
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m

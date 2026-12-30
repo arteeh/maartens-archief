@@ -96,7 +96,7 @@ export async function apiFetch(url, options = {}) {
     try {
       const cloned = res.clone();
       const data = await cloned.json();
-      if (data?.code === 'MUST_CHANGE_PASSWORD' && onMustChangePasswordCb) {
+      if ((data?.code === 'MUST_CHANGE_PASSWORD' || data?.error === 'password_change_required') && onMustChangePasswordCb) {
         onMustChangePasswordCb();
       }
     } catch {}
@@ -222,11 +222,19 @@ export function openLoginModal({ onSuccess } = {}) {
 }
 
 // ---------- Change Password Modal ----------
+let changePasswordModalOpen = false;
+
 export function openChangePasswordModal({ forced = false, onSuccess, onLogout } = {}) {
-  const { card, close } = createDialogBackdrop('form-card auth-card', {
+  if (changePasswordModalOpen) return;
+  changePasswordModalOpen = true;
+  const { card, close: rawClose } = createDialogBackdrop('form-card auth-card', {
     allowBackdropClose: !forced,
     allowEsc: !forced,
   });
+  const close = () => {
+    changePasswordModalOpen = false;
+    rawClose();
+  };
   card.innerHTML = `
     <div class="form-header">
       <h3>${esc(t('auth.change_password_title'))}</h3>
@@ -247,6 +255,10 @@ export function openChangePasswordModal({ forced = false, onSuccess, onLogout } 
         <label for="chpw-confirm">${esc(t('auth.confirm_password'))}</label>
         <input id="chpw-confirm" name="confirmPassword" type="password" autocomplete="new-password" minlength="12" maxlength="128" required>
       </div>
+      <label class="check-row" style="margin-top:2px">
+        <input type="checkbox" name="revoke_tokens" id="chpw-revoke-tokens">
+        <span>${esc(t('auth.revoke_tokens_label'))}</span>
+      </label>
       <div class="form-error hidden" id="chpw-error"></div>
       <div class="form-footer${forced ? ' form-footer-split' : ''}">
         ${forced
@@ -289,10 +301,11 @@ export function openChangePasswordModal({ forced = false, onSuccess, onLogout } 
     }
     submitBtn.disabled = true;
     try {
+      const revokeTokens = Boolean(form.revoke_tokens?.checked);
       const res = await apiFetch('/api/auth/change-password', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ currentPassword: cur, newPassword: nw }),
+        body: JSON.stringify({ currentPassword: cur, newPassword: nw, revoke_tokens: revokeTokens }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -834,8 +847,13 @@ export function openAdminModal({ graph, onSettingsSaved } = {}) {
             <input name="label" required placeholder="${esc(t('admin.token_label_placeholder'))}">
           </div>
           <div class="form-group">
-            <label>${esc(t('admin.token_expires_days'))}</label>
-            <input name="expires_in_days" type="number" min="1" max="3650" placeholder="—">
+            <label>${esc(t('admin.token_expires_label'))}</label>
+            <select name="expires_in_days" id="admin-token-expiry">
+              <option value="30">${esc(t('admin.token_exp_30d'))}</option>
+              <option value="90" selected>${esc(t('admin.token_exp_90d'))}</option>
+              <option value="365">${esc(t('admin.token_exp_365d'))}</option>
+              <option value="never">${esc(t('admin.token_exp_never'))}</option>
+            </select>
           </div>
           <div class="form-group admin-btn-align">
             <button type="submit" class="btn-sm btn-primary">${esc(t('admin.token_create_btn'))}</button>
@@ -887,7 +905,7 @@ export function openAdminModal({ graph, onSettingsSaved } = {}) {
         body: JSON.stringify({
           user_id: Number(form.user_id.value),
           label: form.label.value.trim(),
-          expires_in_days: form.expires_in_days.value ? Number(form.expires_in_days.value) : null,
+          expires_in_days: form.expires_in_days.value === 'never' ? null : Number(form.expires_in_days.value),
         }),
       });
       const d = await r.json().catch(() => ({}));

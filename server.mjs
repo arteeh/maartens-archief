@@ -2,23 +2,33 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
+import { pipeline } from 'node:stream';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import {
   openAuthDb,
   getClientIp,
+  normalizeIpBucket,
+  extractRequestHostname,
+  isLoopbackHost,
+  isTransportSecure,
   isSecureRequest,
   buildSessionCookie,
   buildClearSessionCookies,
   validateOrigin,
   timingSafeEqualStr,
   createRateLimiter,
+  DEFAULT_TOKEN_EXPIRY_DAYS,
 } from './auth.mjs';
 import {
   createPrivacyCache,
   redactFamilyForPublic,
   normalizeRelMediaPath,
+  sanitizePublicUrl,
+  sanitizePublicRepository,
+  stripGeniFromPublicText,
 } from './privacy.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -36,6 +46,8 @@ const SCHEMA_PATH = path.join(ROOT_DIR, 'schema.sql');
 const HOST = process.env.HOST || '127.0.0.1';
 const PORT = Number(process.env.PORT || 8450);
 const TRUST_PROXY = process.env.TRUST_PROXY === 'true';
+const TRUST_CF_HEADERS = process.env.TRUST_CF_HEADERS === 'true';
+const HSTS_INCLUDE_SUBDOMAINS = process.env.HSTS_INCLUDE_SUBDOMAINS === 'true';
 
 const MAX_JSON_BODY_BYTES = 1 * 1024 * 1024;
 const MAX_UPLOAD_BODY_BYTES = 20 * 1024 * 1024;
@@ -43,8 +55,12 @@ const ALLOWED_CROP_SIZES = new Set([96, 160, 256, 512]);
 const MAX_CROP_QUEUE = 16;
 
 const auth = openAuthDb(AUTH_DB_PATH);
-const loginLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 10 });
-const publicApiLimiter = createRateLimiter({ windowMs: 60 * 1000, max: 120 });
+const loginLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: Math.max(5, Number(process.env.LOGIN_IP_MAX || 10)) });
+const globalLoginLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: Math.max(10, Number(process.env.LOGIN_GLOBAL_MAX || 100)) });
+const publicTreeLimiter = createRateLimiter({ windowMs: 60 * 1000, max: Math.max(5, Number(process.env.PUBLIC_TREE_RATE_MAX || 30)) });
+const publicApiLimiter = createRateLimiter({ windowMs: 60 * 1000, max: Math.max(10, Number(process.env.PUBLIC_API_RATE_MAX || 90)) });
+const publicCropLimiter = createRateLimiter({ windowMs: 60 * 1000, max: Math.max(20, Number(process.env.PUBLIC_CROP_RATE_MAX || 180)) });
+const publicMediaLimiter = createRateLimiter({ windowMs: 60 * 1000, max: Math.max(30, Number(process.env.PUBLIC_MEDIA_RATE_MAX || 300)) });
 
 fs.mkdirSync(MEDIA_DIR, { recursive: true });
 fs.mkdirSync(THUMBS_DIR, { recursive: true });
@@ -122,7 +138,39 @@ db.exec(`
   }
 }
 
+// H2: Idempotent monotonic privacy_revision triggers across all privacy-relevant tables
+{
+  const PRIV_REV_TABLES = [
+    'persons', 'families', 'family_children', 'media', 'person_media',
+    'evidence', 'person_evidence', 'person_remarks', 'settings', 'events',
+  ];
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS privacy_meta (
+      id       INTEGER PRIMARY KEY CHECK (id = 1),
+      revision INTEGER NOT NULL DEFAULT 0
+    );
+    INSERT OR IGNORE INTO privacy_meta (id, revision) VALUES (1, 0);
+  `);
+  for (const tbl of PRIV_REV_TABLES) {
+    db.exec(`
+      CREATE TRIGGER IF NOT EXISTS trg_priv_rev_${tbl}_ins AFTER INSERT ON ${tbl}
+      BEGIN UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1; END;
+      CREATE TRIGGER IF NOT EXISTS trg_priv_rev_${tbl}_upd AFTER UPDATE ON ${tbl}
+      BEGIN UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1; END;
+      CREATE TRIGGER IF NOT EXISTS trg_priv_rev_${tbl}_del AFTER DELETE ON ${tbl}
+      BEGIN UPDATE privacy_meta SET revision = revision + 1 WHERE id = 1; END;
+    `);
+  }
+}
+
 const privacyCache = createPrivacyCache(db);
+const publicTreeCache = new Map();
+const MAX_TREE_CACHE_ENTRIES = 16;
+
+function invalidateCaches() {
+  privacyCache.invalidate();
+  publicTreeCache.clear();
+}
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -173,7 +221,10 @@ function applySecurityHeaders(req, res, { isMedia = false } = {}) {
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
   if (isSecureRequest(req, TRUST_PROXY)) {
-    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    res.setHeader(
+      'Strict-Transport-Security',
+      HSTS_INCLUDE_SUBDOMAINS ? 'max-age=31536000; includeSubDomains' : 'max-age=31536000'
+    );
   }
 }
 
@@ -234,9 +285,26 @@ function canonicalRelFromUrl(rawRel) {
   return normalizeRelMediaPath(decoded);
 }
 
-function serveFile(res, filePath, cacheControl = 'no-cache', extraHeaders = {}) {
-  fs.stat(filePath, (err, stat) => {
-    if (err || !stat.isFile()) {
+function matchesIfNoneMatch(req, etag) {
+  const header = req.headers['if-none-match'];
+  if (!header || typeof header !== 'string') return false;
+  const stripWeak = (t) => t.trim().replace(/^W\//, '');
+  const target = stripWeak(etag);
+  for (const part of header.split(',')) {
+    const p = part.trim();
+    if (p === '*' || stripWeak(p) === target) return true;
+  }
+  return false;
+}
+
+async function serveFile(req, res, filePath, cacheControl = 'no-cache', extraHeaders = {}) {
+  let fh;
+  let stat;
+  try {
+    fh = await fs.promises.open(filePath, 'r');
+    stat = await fh.stat();
+    if (!stat.isFile()) {
+      await fh.close();
       res.writeHead(404, {
         'Content-Type': 'text/plain; charset=utf-8',
         'Cache-Control': 'private, no-store',
@@ -245,15 +313,63 @@ function serveFile(res, filePath, cacheControl = 'no-cache', extraHeaders = {}) 
       res.end('Not found');
       return;
     }
-    const etag = `W/"${stat.size}-${Math.floor(stat.mtimeMs)}"`;
-    res.writeHead(200, {
-      'Content-Type': mimeFor(filePath),
-      'Content-Length': stat.size,
+  } catch (err) {
+    if (fh) {
+      try { await fh.close(); } catch {}
+    }
+    const status = (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR' || err.code === 'EISDIR')) ? 404 : 500;
+    if (!res.headersSent) {
+      res.writeHead(status, {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'private, no-store',
+        ...(extraHeaders.Vary ? { Vary: extraHeaders.Vary } : {}),
+      });
+      res.end(status === 404 ? 'Not found' : 'Internal server error');
+    }
+    return;
+  }
+
+  const etag = `W/"${stat.size}-${Math.floor(stat.mtimeMs)}"`;
+  if (matchesIfNoneMatch(req, etag)) {
+    try { await fh.close(); } catch {}
+    res.writeHead(304, {
       'Cache-Control': cacheControl,
       'ETag': etag,
       ...extraHeaders,
     });
-    fs.createReadStream(filePath).pipe(res);
+    res.end();
+    return;
+  }
+
+  res.writeHead(200, {
+    'Content-Type': mimeFor(filePath),
+    'Content-Length': stat.size,
+    'Cache-Control': cacheControl,
+    'ETag': etag,
+    ...extraHeaders,
+  });
+
+  if ((req.method || 'GET').toUpperCase() === 'HEAD') {
+    try { await fh.close(); } catch {}
+    res.end();
+    return;
+  }
+
+  const stream = fh.createReadStream({ autoClose: true });
+  pipeline(stream, res, (err) => {
+    if (err) {
+      try { stream.destroy(); } catch {}
+      try { fh.close().catch(() => {}); } catch {}
+      if (!res.headersSent) {
+        res.writeHead(500, {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Cache-Control': 'private, no-store',
+        });
+        res.end('Internal server error');
+      } else if (!res.destroyed) {
+        res.destroy();
+      }
+    }
   });
 }
 
@@ -268,11 +384,16 @@ async function readJsonBody(req, maxBytes = MAX_JSON_BODY_BYTES) {
     chunks.push(chunk);
   }
   if (total === 0) return {};
+  let parsed;
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
   } catch {
     throw Object.assign(new Error('Invalid JSON body'), { status: 400 });
   }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw Object.assign(new Error('JSON body must be an object'), { status: 400 });
+  }
+  return parsed;
 }
 
 function parseYear(dateStr) {
@@ -550,7 +671,10 @@ async function saveBase64Media({ file_base64, filename, title = '', caption = ''
     thumbRel = await generateThumb(absPath, `uploads/${sha256.slice(0, 12)}_${baseStem}.jpg`);
   }
 
-  const normPublic = normalizeTriStatePublic(is_public);
+  const isDocOrPdf = inferredType === 'document' || detected.mime === 'application/pdf';
+  const normPublic = (is_public === undefined)
+    ? (isDocOrPdf ? 0 : null)
+    : normalizeTriStatePublic(is_public);
   const info = db.prepare(`
     INSERT INTO media (file_path, thumb_path, media_type, mime_type, title, caption, date_taken, place, source_url, sha256, file_size, is_public)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -610,11 +734,13 @@ function getDbVersion() {
       (SELECT COALESCE(SUM(id * (COALESCE(is_public, 2) + 1)), 0) FROM media) AS media_pub_sig,
       (SELECT COALESCE(SUM(id * (COALESCE(is_public, 2) + 1)), 0) FROM evidence) AS ev_pub_sig,
       (SELECT COALESCE(SUM(id * (is_public + 1)), 0) FROM person_remarks) AS pr_pub_sig,
-      COALESCE((SELECT GROUP_CONCAT(key || '=' || value, '|') FROM (SELECT key, value FROM settings ORDER BY key ASC)), '') AS settings_sig
+      COALESCE((SELECT GROUP_CONCAT(key || '=' || value, '|') FROM (SELECT key, value FROM settings ORDER BY key ASC)), '') AS settings_sig,
+      COALESCE((SELECT revision FROM privacy_meta WHERE id = 1), 0) AS priv_rev
   `).get();
-  const sig = `${dv.data_version}:${stats.persons}:${stats.families}:${stats.media}:${stats.evidence}:${stats.remarks}:${stats.max_p}:${stats.max_f}:${stats.max_e}:${stats.max_pr}:${stats.max_pr_id}:${stats.max_pm}:${stats.crop_cnt}:${stats.crop_sig}:${stats.media_dates}:${stats.fam_sig}:${stats.max_fc}:${stats.fc_sig}:${stats.max_pe}:${stats.max_ev}:${stats.media_pub_sig}:${stats.ev_pub_sig}:${stats.pr_pub_sig}:${stats.settings_sig}`;
+  const sig = `r${stats.priv_rev}:${dv.data_version}:${stats.persons}:${stats.families}:${stats.media}:${stats.evidence}:${stats.remarks}:${stats.max_p}:${stats.max_f}:${stats.max_e}:${stats.max_pr}:${stats.max_pr_id}:${stats.max_pm}:${stats.crop_cnt}:${stats.crop_sig}:${stats.media_dates}:${stats.fam_sig}:${stats.max_fc}:${stats.fc_sig}:${stats.max_pe}:${stats.max_ev}:${stats.media_pub_sig}:${stats.ev_pub_sig}:${stats.pr_pub_sig}:${stats.settings_sig}`;
   return {
     version: sig,
+    revision: stats.priv_rev,
     stats: {
       persons: stats.persons,
       families: stats.families,
@@ -1053,6 +1179,7 @@ function getMediaDetail(mediaId, role = 'admin', snap = null) {
     evidence_count: evCount,
   };
   if (isPublic) {
+    out.source_url = sanitizePublicUrl(out.source_url);
     delete out.geni_media_id;
   }
   return out;
@@ -1363,7 +1490,10 @@ function getPersonDetail(id, role = 'admin', snap = null) {
       tagged_persons: tagged,
       evidence_count: evCount,
     };
-    if (isPublic) delete item.geni_media_id;
+    if (isPublic) {
+      item.source_url = sanitizePublicUrl(item.source_url);
+      delete item.geni_media_id;
+    }
     media.push(item);
   }
 
@@ -1388,6 +1518,13 @@ function getPersonDetail(id, role = 'admin', snap = null) {
     const urls = mediaVisible ? mediaUrls(r.media_file_path, r.media_thumb_path) : { photo_url: null, thumb_url: null };
     evidence.push({
       ...r,
+      title: isPublic ? stripGeniFromPublicText(r.title) : r.title,
+      repository: isPublic ? sanitizePublicRepository(r.repository) : r.repository,
+      url: isPublic ? sanitizePublicUrl(r.url) : r.url,
+      citation: isPublic ? stripGeniFromPublicText(r.citation) : r.citation,
+      transcription: isPublic ? stripGeniFromPublicText(r.transcription) : r.transcription,
+      notes: isPublic ? stripGeniFromPublicText(r.notes) : r.notes,
+      link_notes: isPublic ? stripGeniFromPublicText(r.link_notes) : r.link_notes,
       media_id: mediaVisible ? r.media_id : null,
       media_file_path: mediaVisible ? r.media_file_path : null,
       media_thumb_path: mediaVisible ? r.media_thumb_path : null,
@@ -1418,11 +1555,12 @@ function getPersonDetail(id, role = 'admin', snap = null) {
     const evVisible = !r.evidence_id || !isPublic || !snap || snap.publicEvidenceIds.has(r.evidence_id);
     remarks.push({
       ...r,
+      source_url: isPublic ? sanitizePublicUrl(r.source_url) : r.source_url,
       is_public: !!r.is_public,
       evidence_id: evVisible ? r.evidence_id : null,
-      evidence_title: evVisible ? r.evidence_title : null,
-      evidence_url: evVisible ? r.evidence_url : null,
-      evidence_repository: evVisible ? r.evidence_repository : null,
+      evidence_title: evVisible ? (isPublic ? stripGeniFromPublicText(r.evidence_title) : r.evidence_title) : null,
+      evidence_url: evVisible ? (isPublic ? sanitizePublicUrl(r.evidence_url) : r.evidence_url) : null,
+      evidence_repository: evVisible ? (isPublic ? sanitizePublicRepository(r.evidence_repository) : r.evidence_repository) : null,
     });
   }
 
@@ -1471,10 +1609,26 @@ const VALID_REMARK_CATEGORIES = ['story', 'remark', 'bio', 'source_note'];
 function validateHttpUrl(raw, fieldName = 'source_url') {
   const str = String(raw ?? '').trim();
   if (!str) return '';
-  if (!/^https?:\/\/\S+$/i.test(str)) {
+  let parsed;
+  try {
+    parsed = new URL(str);
+  } catch {
+    throw Object.assign(new Error(`${fieldName} must be a valid http:// or https:// URL`), { status: 400 });
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw Object.assign(new Error(`${fieldName} must start with http:// or https://`), { status: 400 });
   }
   return str;
+}
+
+function requireHttpsForAuth(req, res) {
+  const transportSecure = isTransportSecure(req, TRUST_PROXY);
+  const reqHost = extractRequestHostname(req, TRUST_PROXY);
+  if (!transportSecure && (process.env.COOKIE_SECURE === 'true' || !isLoopbackHost(reqHost))) {
+    sendError(res, 403, 'HTTPS is required for authentication');
+    return false;
+  }
+  return true;
 }
 
 function getRemarkById(id) {
@@ -1496,14 +1650,32 @@ function getRemarkById(id) {
 
 const server = http.createServer(async (req, res) => {
   try {
-    const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    // Always apply security headers FIRST so even malformed Host/URL errors carry them
+    applySecurityHeaders(req, res, { isMedia: false });
+
+    let urlObj;
+    try {
+      const rawHost = req.headers.host;
+      if (rawHost !== undefined) {
+        if (typeof rawHost !== 'string' || !rawHost.trim() || /[\s/\\@?#]/.test(rawHost)) {
+          return sendError(res, 400, 'Malformed Host header');
+        }
+      }
+      urlObj = new URL(req.url || '/', `http://${rawHost || 'localhost'}`);
+    } catch {
+      return sendError(res, 400, 'Malformed request URL or Host header');
+    }
+
     const pathname = urlObj.pathname;
     const method = (req.method || 'GET').toUpperCase();
     const isMediaPath = pathname.startsWith('/media/') || pathname.startsWith('/thumbs/');
 
-    applySecurityHeaders(req, res, { isMedia: isMediaPath });
+    if (isMediaPath) {
+      applySecurityHeaders(req, res, { isMedia: true });
+    }
 
-    const clientIp = getClientIp(req, TRUST_PROXY);
+    const clientIp = getClientIp(req, { trustProxy: TRUST_PROXY, trustCfHeaders: TRUST_CF_HEADERS });
+    const clientIpBucket = normalizeIpBucket(clientIp);
     const secureReq = isSecureRequest(req, TRUST_PROXY);
     const reqAuth = auth.resolveRequestAuth(req, TRUST_PROXY);
     const role = reqAuth.role; // 'public' | 'reader' | 'admin'
@@ -1514,62 +1686,12 @@ const server = http.createServer(async (req, res) => {
       return sendError(res, 401, 'Invalid or expired API token');
     }
 
-    // ---------- Media & Thumbs (STRICT server-side AVG authorization!) ----------
-    if (method === 'GET' && pathname.startsWith('/media/')) {
-      const rawRel = pathname.slice('/media/'.length);
-      const normRel = canonicalRelFromUrl(rawRel);
-      const target = normRel ? safeResolve(MEDIA_DIR, normRel) : null;
-      if (!normRel || !target) {
-        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store', 'Vary': 'Cookie, Authorization' });
-        res.end('Not found');
-        return;
-      }
-      if (role === 'public') {
-        const { snap } = getPrivacySnap();
-        if (!snap.publicFilePathSet.has(normRel)) {
-          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store', 'Vary': 'Cookie, Authorization' });
-          res.end('Not found');
-          return;
-        }
-      }
-      return serveFile(res, target, mediaCacheControl, { Vary: 'Cookie, Authorization' });
-    }
-
-    if (method === 'GET' && pathname.startsWith('/thumbs/')) {
-      const rawRel = pathname.slice('/thumbs/'.length);
-      const normRel = canonicalRelFromUrl(rawRel);
-      if (!normRel) {
-        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store', 'Vary': 'Cookie, Authorization' });
-        res.end('Not found');
-        return;
-      }
-      if (role === 'public') {
-        const { snap } = getPrivacySnap();
-        if (!snap.publicThumbPathSet.has(normRel)) {
-          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store', 'Vary': 'Cookie, Authorization' });
-          res.end('Not found');
-          return;
-        }
-      }
-      const target = safeResolve(THUMBS_DIR, normRel);
-      if (target && fs.existsSync(target) && fs.statSync(target).isFile()) {
-        return serveFile(res, target, mediaCacheControl, { Vary: 'Cookie, Authorization' });
-      }
-      const fallback = safeResolve(MEDIA_DIR, normRel);
-      if (!fallback) {
-        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store', 'Vary': 'Cookie, Authorization' });
-        res.end('Not found');
-        return;
-      }
-      return serveFile(res, fallback, mediaCacheControl, { Vary: 'Cookie, Authorization' });
-    }
-
     // ---------- Public Health ----------
     if (pathname === '/api/health' && method === 'GET') {
       return sendJson(res, 200, { ok: true });
     }
 
-    // ---------- Auth Endpoints ----------
+    // ---------- Auth Endpoints (allowed even when must_change_password is active) ----------
     if (pathname === '/api/auth/me' && method === 'GET') {
       const headers = {};
       if (reqAuth.staleCookie) {
@@ -1584,6 +1706,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/auth/login' && method === 'POST') {
+      if (!requireHttpsForAuth(req, res)) return;
       const ct = String(req.headers['content-type'] || '').toLowerCase();
       if (!ct.includes('application/json')) {
         return sendError(res, 415, 'Content-Type must be application/json');
@@ -1591,7 +1714,13 @@ const server = http.createServer(async (req, res) => {
       if (!validateOrigin(req, TRUST_PROXY)) {
         return sendError(res, 403, 'Invalid request origin');
       }
-      const rl = loginLimiter.check(clientIp);
+      const grl = globalLoginLimiter.check('global');
+      if (!grl.allowed) {
+        return sendError(res, 429, 'Too many login attempts. Please try again later.', {
+          headers: { 'Retry-After': String(grl.retryAfterSec) },
+        });
+      }
+      const rl = loginLimiter.check(clientIpBucket);
       if (!rl.allowed) {
         return sendError(res, 429, 'Too many login attempts. Please try again later.', {
           headers: { 'Retry-After': String(rl.retryAfterSec) },
@@ -1602,6 +1731,7 @@ const server = http.createServer(async (req, res) => {
         username: body.username,
         password: body.password,
         ip: clientIp,
+        ipBucket: clientIpBucket,
         userAgent: req.headers['user-agent'] || '',
       });
       if (!result.ok) {
@@ -1641,11 +1771,13 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/auth/change-password' && method === 'POST') {
+      if (!requireHttpsForAuth(req, res)) return;
       const body = await readJsonBody(req, 64 * 1024);
       const changed = await auth.changePassword({
         userId: reqAuth.user.id,
         currentPassword: body.currentPassword,
         newPassword: body.newPassword,
+        revokeTokens: Boolean(body.revoke_tokens),
         currentSessionId: reqAuth.sessionId,
         ip: clientIp,
         userAgent: req.headers['user-agent'] || '',
@@ -1658,12 +1790,75 @@ const server = http.createServer(async (req, res) => {
         ok: true,
         user: changed.user,
         csrfToken: changed.csrfToken,
+        tokens_revoked: changed.tokens_revoked,
       }, headers);
     }
 
-    // Block all other writes while must_change_password is active
-    if (isMutating && pathname.startsWith('/api/') && reqAuth.user?.must_change_password) {
-      return sendError(res, 403, 'Password change required before making changes', { code: 'MUST_CHANGE_PASSWORD' });
+    // M7: Strictly block ALL other API, media, and thumb endpoints (reads AND writes) while must_change_password is active
+    if (reqAuth.user?.must_change_password && (pathname.startsWith('/api/') || isMediaPath)) {
+      return sendError(res, 403, 'password_change_required', { code: 'MUST_CHANGE_PASSWORD' });
+    }
+
+    // ---------- Media & Thumbs (STRICT server-side AVG authorization + M3 rate limit) ----------
+    if ((method === 'GET' || method === 'HEAD') && pathname.startsWith('/media/')) {
+      if (role === 'public') {
+        const rl = publicMediaLimiter.check(clientIpBucket);
+        if (!rl.allowed) {
+          return sendError(res, 429, 'Rate limit exceeded', { headers: { 'Retry-After': String(rl.retryAfterSec) } });
+        }
+      }
+      const rawRel = pathname.slice('/media/'.length);
+      const normRel = canonicalRelFromUrl(rawRel);
+      const target = normRel ? safeResolve(MEDIA_DIR, normRel) : null;
+      if (!normRel || !target) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store', 'Vary': 'Cookie, Authorization' });
+        res.end('Not found');
+        return;
+      }
+      if (role === 'public') {
+        const { snap } = getPrivacySnap();
+        if (!snap.publicFilePathSet.has(normRel)) {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store', 'Vary': 'Cookie, Authorization' });
+          res.end('Not found');
+          return;
+        }
+      }
+      return await serveFile(req, res, target, mediaCacheControl, { Vary: 'Cookie, Authorization' });
+    }
+
+    if ((method === 'GET' || method === 'HEAD') && pathname.startsWith('/thumbs/')) {
+      if (role === 'public') {
+        const rl = publicMediaLimiter.check(clientIpBucket);
+        if (!rl.allowed) {
+          return sendError(res, 429, 'Rate limit exceeded', { headers: { 'Retry-After': String(rl.retryAfterSec) } });
+        }
+      }
+      const rawRel = pathname.slice('/thumbs/'.length);
+      const normRel = canonicalRelFromUrl(rawRel);
+      if (!normRel) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store', 'Vary': 'Cookie, Authorization' });
+        res.end('Not found');
+        return;
+      }
+      if (role === 'public') {
+        const { snap } = getPrivacySnap();
+        if (!snap.publicThumbPathSet.has(normRel)) {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store', 'Vary': 'Cookie, Authorization' });
+          res.end('Not found');
+          return;
+        }
+      }
+      const target = safeResolve(THUMBS_DIR, normRel);
+      if (target && fs.existsSync(target) && fs.statSync(target).isFile()) {
+        return await serveFile(req, res, target, mediaCacheControl, { Vary: 'Cookie, Authorization' });
+      }
+      const fallback = safeResolve(MEDIA_DIR, normRel);
+      if (!fallback) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store', 'Vary': 'Cookie, Authorization' });
+        res.end('Not found');
+        return;
+      }
+      return await serveFile(req, res, fallback, mediaCacheControl, { Vary: 'Cookie, Authorization' });
     }
 
     // Admin routes require role === 'admin' (401 for public, 403 for reader)
@@ -1722,10 +1917,11 @@ const server = http.createServer(async (req, res) => {
       if (pathname === '/api/admin/tokens' && method === 'POST') {
         const b = await readJsonBody(req);
         const uid = b.user_id ? Number(b.user_id) : reqAuth.user.id;
+        const expiresInDays = ('expires_in_days' in b) ? b.expires_in_days : DEFAULT_TOKEN_EXPIRY_DAYS;
         const created = auth.createToken({
           userId: uid,
           label: b.label,
-          expiresInDays: b.expires_in_days ?? null,
+          expiresInDays,
           actor: reqAuth.user,
           ip: clientIp,
         });
@@ -1805,7 +2001,7 @@ const server = http.createServer(async (req, res) => {
             try { db.exec('ROLLBACK'); } catch {}
             throw err;
           }
-          privacyCache.invalidate();
+          invalidateCaches();
           auth.audit({
             actorUserId: reqAuth.user.id,
             actorUsername: reqAuth.user.username,
@@ -1844,6 +2040,10 @@ const server = http.createServer(async (req, res) => {
     // ---------- Read API Endpoints ----------
     if (pathname === '/api/version' && method === 'GET') {
       if (role === 'public') {
+        const rl = publicApiLimiter.check(clientIpBucket);
+        if (!rl.allowed) {
+          return sendError(res, 429, 'Rate limit exceeded', { headers: { 'Retry-After': String(rl.retryAfterSec) } });
+        }
         const { ver, snap } = getPrivacySnap();
         return sendJson(res, 200, { version: getPublicVersionToken(ver, snap) });
       }
@@ -1851,13 +2051,90 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/tree' && method === 'GET') {
-      const snap = role === 'public' ? getPrivacySnap().snap : null;
-      return sendJson(res, 200, getTreeData(role, snap));
+      const acceptsGzip = /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
+      if (role === 'public') {
+        const rl = publicTreeLimiter.check(clientIpBucket);
+        if (!rl.allowed) {
+          return sendError(res, 429, 'Rate limit exceeded', { headers: { 'Retry-After': String(rl.retryAfterSec) } });
+        }
+        const { ver, snap } = getPrivacySnap();
+        const revKey = `${snap.todayKey}:${ver.version}`;
+        const cacheKey = `${revKey}:${urlObj.searchParams.toString()}`;
+        let entry = publicTreeCache.get(cacheKey);
+        if (!entry) {
+          // Drop stale entries from older revisions
+          for (const [k, v] of publicTreeCache.entries()) {
+            if (v.revKey !== revKey) publicTreeCache.delete(k);
+          }
+          if (publicTreeCache.size >= MAX_TREE_CACHE_ENTRIES) {
+            publicTreeCache.clear();
+          }
+          const payload = getTreeData('public', snap);
+          const jsonBuf = Buffer.from(JSON.stringify(payload), 'utf8');
+          const gzipBuf = zlib.gzipSync(jsonBuf, { level: 6 });
+          const etag = `W/"tree-${payload.version}"`;
+          entry = { revKey, jsonBuf, gzipBuf, etag };
+          publicTreeCache.set(cacheKey, entry);
+        }
+        if (matchesIfNoneMatch(req, entry.etag)) {
+          res.writeHead(304, {
+            'ETag': entry.etag,
+            'Cache-Control': 'private, no-cache',
+            'Vary': 'Cookie, Authorization, Accept-Encoding',
+          });
+          res.end();
+          return;
+        }
+        if (acceptsGzip) {
+          res.writeHead(200, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Content-Encoding': 'gzip',
+            'Content-Length': entry.gzipBuf.length,
+            'ETag': entry.etag,
+            'Cache-Control': 'private, no-cache',
+            'Vary': 'Cookie, Authorization, Accept-Encoding',
+          });
+          res.end(entry.gzipBuf);
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Content-Length': entry.jsonBuf.length,
+          'ETag': entry.etag,
+          'Cache-Control': 'private, no-cache',
+          'Vary': 'Cookie, Authorization, Accept-Encoding',
+        });
+        res.end(entry.jsonBuf);
+        return;
+      }
+
+      const payload = getTreeData(role, null);
+      const jsonBuf = Buffer.from(JSON.stringify(payload), 'utf8');
+      if (acceptsGzip) {
+        const gzipBuf = zlib.gzipSync(jsonBuf, { level: 6 });
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Content-Encoding': 'gzip',
+          'Content-Length': gzipBuf.length,
+          'Cache-Control': 'private, no-store',
+          'Vary': 'Cookie, Authorization, Accept-Encoding',
+        });
+        res.end(gzipBuf);
+        return;
+      }
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': jsonBuf.length,
+        'Cache-Control': 'private, no-store',
+        'Vary': 'Cookie, Authorization, Accept-Encoding',
+      });
+      res.end(jsonBuf);
+      return;
     }
 
     if (pathname === '/api/search' && method === 'GET') {
       if (role === 'public') {
-        const rl = publicApiLimiter.check(`pub:${clientIp}`);
+        const rl = publicApiLimiter.check(clientIpBucket);
         if (!rl.allowed) {
           return sendError(res, 429, 'Rate limit exceeded', { headers: { 'Retry-After': String(rl.retryAfterSec) } });
         }
@@ -1867,6 +2144,7 @@ const server = http.createServer(async (req, res) => {
       const like = `%${q}%`;
       const isPublic = role === 'public';
       const snap = isPublic ? getPrivacySnap().snap : null;
+      // L6: Filter protected persons BEFORE applying result LIMIT so broad queries never truncate public matches
       const rows = isPublic
         ? db.prepare(`
             SELECT DISTINCT p.id, p.given_name, p.surname, p.married_name, p.nickname, p.display_name,
@@ -1878,7 +2156,6 @@ const server = http.createServer(async (req, res) => {
                OR p.birth_place LIKE ? OR p.death_place LIKE ?
                OR (p.given_name || ' ' || p.surname) LIKE ?
             ORDER BY p.surname ASC, p.given_name ASC
-            LIMIT 500
           `).all(like, like, like, like, like, like, like, like, like)
             .filter(r => snap.publicPersonIds.has(r.id))
             .slice(0, 40)
@@ -1906,24 +2183,32 @@ const server = http.createServer(async (req, res) => {
         return sendError(res, 400, 'Invalid person_id');
       }
       db.prepare("INSERT INTO settings(key, value) VALUES ('root_person_id', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(id));
+      invalidateCaches();
       return sendJson(res, 200, { ok: true, root_person_id: id });
     }
 
     // Person detail (supports both /api/person/:id and /api/persons/:id)
     let m = pathname.match(/^\/api\/persons?\/(\d+)$/);
     if (m && method === 'GET') {
+      if (role === 'public') {
+        const rl = publicApiLimiter.check(clientIpBucket);
+        if (!rl.allowed) {
+          return sendError(res, 429, 'Rate limit exceeded', { headers: { 'Retry-After': String(rl.retryAfterSec) } });
+        }
+      }
       const snap = role === 'public' ? getPrivacySnap().snap : null;
       const detail = getPersonDetail(Number(m[1]), role, snap);
       if (!detail) return sendError(res, 404, 'Person not found');
       return sendJson(res, 200, detail);
     }
 
-    // Create person
+    // Create person (M8: fail-closed is_living = 1 if omitted)
     if (pathname === '/api/persons' && method === 'POST') {
       const b = await readJsonBody(req);
       const cleanGeniUrl = validateHttpUrl(b.geni_url, 'geni_url');
       const by = b.birth_year ?? parseYear(b.birth_date);
       const dy = b.death_year ?? parseYear(b.death_date);
+      const isLiving = (b.is_living === undefined || b.is_living === null) ? 1 : (b.is_living ? 1 : 0);
       const info = db.prepare(`
         INSERT INTO persons (given_name, surname, married_name, nickname, suffix, display_name, sex, is_living,
                              birth_date, birth_year, birth_place, death_date, death_year, death_place,
@@ -1931,12 +2216,13 @@ const server = http.createServer(async (req, res) => {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         b.given_name || '', b.surname || '', b.married_name || '', b.nickname || '', b.suffix || '',
-        b.display_name || '', ['M', 'F', 'X', 'U'].includes(b.sex) ? b.sex : 'U', b.is_living ? 1 : 0,
+        b.display_name || '', ['M', 'F', 'X', 'U'].includes(b.sex) ? b.sex : 'U', isLiving,
         b.birth_date || '', by, b.birth_place || '',
         b.death_date || '', dy, b.death_place || '',
         b.burial_date || '', b.burial_place || '',
         b.occupation || '', b.email || '', b.notes || '', cleanGeniUrl
       );
+      invalidateCaches();
       return sendJson(res, 201, getPersonDetail(Number(info.lastInsertRowid)));
     }
 
@@ -1973,6 +2259,7 @@ const server = http.createServer(async (req, res) => {
       if (sets.length) {
         vals.push(id);
         db.prepare(`UPDATE persons SET ${sets.join(', ')} WHERE id = ?`).run(...vals);
+        invalidateCaches();
       }
       return sendJson(res, 200, getPersonDetail(id));
     }
@@ -2006,6 +2293,7 @@ const server = http.createServer(async (req, res) => {
         try { db.exec('ROLLBACK'); } catch {}
         throw err;
       }
+      invalidateCaches();
       return sendJson(res, 200, { ok: true });
     }
 
@@ -2058,9 +2346,10 @@ const server = http.createServer(async (req, res) => {
             : ['mother', 'sister', 'daughter'].includes(relation) ? 'F'
             : 'U';
           const sex = ['M', 'F', 'X', 'U'].includes(p.sex) ? p.sex : defaultSex;
+          const cleanGeniUrl = validateHttpUrl(p.geni_url, 'geni_url');
           const by = p.birth_year ?? parseYear(p.birth_date);
           const dy = p.death_year ?? parseYear(p.death_date);
-          const isLiving = p.is_living !== undefined ? (p.is_living ? 1 : 0) : (dy ? 0 : 1);
+          const isLiving = (p.is_living === undefined || p.is_living === null) ? 1 : (p.is_living ? 1 : 0);
 
           const info = db.prepare(`
             INSERT INTO persons (given_name, surname, married_name, nickname, suffix, display_name, sex, is_living,
@@ -2074,7 +2363,7 @@ const server = http.createServer(async (req, res) => {
             String(p.death_date || '').trim(), dy, String(p.death_place || '').trim(),
             String(p.burial_date || '').trim(), String(p.burial_place || '').trim(),
             String(p.occupation || '').trim(), String(p.email || '').trim(),
-            String(p.notes || '').trim(), String(p.geni_url || '').trim()
+            String(p.notes || '').trim(), cleanGeniUrl
           );
           relPersonId = Number(info.lastInsertRowid);
         }
@@ -2233,6 +2522,7 @@ const server = http.createServer(async (req, res) => {
         throw err;
       }
 
+      invalidateCaches();
       return sendJson(res, 201, {
         person: getPersonDetail(relPersonId),
         family_id: targetFamId,
@@ -2244,6 +2534,12 @@ const server = http.createServer(async (req, res) => {
     // ---------- Family / Relationship CRUD ----------
     m = pathname.match(/^\/api\/families\/(\d+)$/);
     if (m && method === 'GET') {
+      if (role === 'public') {
+        const rl = publicApiLimiter.check(clientIpBucket);
+        if (!rl.allowed) {
+          return sendError(res, 429, 'Rate limit exceeded', { headers: { 'Retry-After': String(rl.retryAfterSec) } });
+        }
+      }
       const snap = role === 'public' ? getPrivacySnap().snap : null;
       const fam = getFamilyDetail(Number(m[1]), role, snap);
       if (!fam) return sendError(res, 404, 'Family not found');
@@ -2358,6 +2654,7 @@ const server = http.createServer(async (req, res) => {
           throw err;
         }
       }
+      invalidateCaches();
       return sendJson(res, 200, getFamilyDetail(famId));
     }
 
@@ -2394,6 +2691,7 @@ const server = http.createServer(async (req, res) => {
           try { db.exec('ROLLBACK'); } catch {}
           throw err;
         }
+        invalidateCaches();
         return sendJson(res, 200, {
           ok: true,
           deleted,
@@ -2420,6 +2718,7 @@ const server = http.createServer(async (req, res) => {
         try { db.exec('ROLLBACK'); } catch {}
         throw err;
       }
+      invalidateCaches();
       return sendJson(res, 200, {
         ok: true,
         deleted: true,
@@ -2474,6 +2773,7 @@ const server = http.createServer(async (req, res) => {
         try { db.exec('ROLLBACK'); } catch {}
         throw err;
       }
+      invalidateCaches();
       return sendJson(res, 200, {
         ok: true,
         family_id: famId,
@@ -2510,6 +2810,7 @@ const server = http.createServer(async (req, res) => {
         try { db.exec('ROLLBACK'); } catch {}
         throw err;
       }
+      invalidateCaches();
       return sendJson(res, 200, {
         ok: true,
         family_id: famId,
@@ -2548,7 +2849,49 @@ const server = http.createServer(async (req, res) => {
         try { db.exec('ROLLBACK'); } catch {}
         throw err;
       }
+      invalidateCaches();
       return sendJson(res, 200, getPersonDetail(personId));
+    }
+
+    // Standalone media upload (admin-only; M8 defaults documents/PDFs to is_public = 0)
+    if (pathname === '/api/media' && method === 'POST') {
+      const b = await readJsonBody(req, MAX_UPLOAD_BODY_BYTES);
+      if (!b.file_base64) return sendError(res, 400, 'Missing file_base64');
+      const uploadRole = ['portrait', 'photo', 'document', 'headstone', 'other'].includes(b.role) ? b.role : 'photo';
+      const mediaRow = await saveBase64Media({
+        ...b,
+        media_type: b.media_type || (uploadRole === 'document' ? 'document' : ''),
+      });
+      if (b.person_id) {
+        const personId = Number(b.person_id);
+        if (!db.prepare('SELECT id FROM persons WHERE id = ?').get(personId)) {
+          return sendError(res, 404, 'Person not found');
+        }
+        const isPrimary = b.is_primary ? 1 : 0;
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          if (isPrimary) {
+            db.prepare('UPDATE person_media SET is_primary = 0 WHERE person_id = ?').run(personId);
+          }
+          db.prepare(`
+            INSERT INTO person_media (person_id, media_id, is_primary, role, caption)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(person_id, media_id) DO UPDATE SET
+              is_primary = CASE WHEN excluded.is_primary = 1 THEN 1 ELSE person_media.is_primary END,
+              role = excluded.role,
+              caption = COALESCE(NULLIF(excluded.caption, ''), person_media.caption)
+          `).run(personId, mediaRow.id, isPrimary, uploadRole, b.caption || '');
+          if (isPrimary) {
+            db.prepare('UPDATE persons SET profile_media_id = ? WHERE id = ?').run(mediaRow.id, personId);
+          }
+          db.exec('COMMIT');
+        } catch (err) {
+          try { db.exec('ROLLBACK'); } catch {}
+          throw err;
+        }
+      }
+      invalidateCaches();
+      return sendJson(res, 201, getMediaDetail(mediaRow.id));
     }
 
     // Upload media & attach to person
@@ -2560,9 +2903,12 @@ const server = http.createServer(async (req, res) => {
       }
       const b = await readJsonBody(req, MAX_UPLOAD_BODY_BYTES);
       if (!b.file_base64) return sendError(res, 400, 'Missing file_base64');
-      const mediaRow = await saveBase64Media(b);
+      const uploadRole = ['portrait', 'photo', 'document', 'headstone', 'other'].includes(b.role) ? b.role : 'photo';
+      const mediaRow = await saveBase64Media({
+        ...b,
+        media_type: b.media_type || (uploadRole === 'document' ? 'document' : ''),
+      });
       const isPrimary = b.is_primary ? 1 : 0;
-      const role = ['portrait', 'photo', 'document', 'headstone', 'other'].includes(b.role) ? b.role : 'photo';
       db.exec('BEGIN IMMEDIATE');
       try {
         if (isPrimary) {
@@ -2575,7 +2921,7 @@ const server = http.createServer(async (req, res) => {
             is_primary = CASE WHEN excluded.is_primary = 1 THEN 1 ELSE person_media.is_primary END,
             role = excluded.role,
             caption = COALESCE(NULLIF(excluded.caption, ''), person_media.caption)
-        `).run(personId, mediaRow.id, isPrimary, role, b.caption || '');
+        `).run(personId, mediaRow.id, isPrimary, uploadRole, b.caption || '');
         if (isPrimary) {
           db.prepare('UPDATE persons SET profile_media_id = ? WHERE id = ?').run(mediaRow.id, personId);
         }
@@ -2584,14 +2930,15 @@ const server = http.createServer(async (req, res) => {
         try { db.exec('ROLLBACK'); } catch {}
         throw err;
       }
+      invalidateCaches();
       return sendJson(res, 201, { ...getPersonDetail(personId), uploaded_media_id: mediaRow.id });
     }
 
     // Render non-destructive cropped image (cached with bounded LRU eviction)
     m = pathname.match(/^\/api\/media\/(\d+)\/crop$/);
-    if (m && method === 'GET') {
+    if (m && (method === 'GET' || method === 'HEAD')) {
       if (role === 'public') {
-        const rl = publicApiLimiter.check(`pub:${clientIp}`);
+        const rl = publicCropLimiter.check(clientIpBucket);
         if (!rl.allowed) {
           return sendError(res, 429, 'Rate limit exceeded', { headers: { 'Retry-After': String(rl.retryAfterSec) } });
         }
@@ -2646,14 +2993,14 @@ const server = http.createServer(async (req, res) => {
 
       const cachePath = await renderCropCached(mediaRow, finalX, finalY, finalW, finalH, size);
       applySecurityHeaders(req, res, { isMedia: true });
-      return serveFile(res, cachePath, mediaCacheControl, { Vary: 'Cookie, Authorization' });
+      return await serveFile(req, res, cachePath, mediaCacheControl, { Vary: 'Cookie, Authorization' });
     }
 
     // Serve a person's avatar (cropped primary photo if crop exists, else thumbnail)
     m = pathname.match(/^\/api\/persons\/(\d+)\/avatar$/);
-    if (m && method === 'GET') {
+    if (m && (method === 'GET' || method === 'HEAD')) {
       if (role === 'public') {
-        const rl = publicApiLimiter.check(`pub:${clientIp}`);
+        const rl = publicCropLimiter.check(clientIpBucket);
         if (!rl.allowed) {
           return sendError(res, 429, 'Rate limit exceeded', { headers: { 'Retry-After': String(rl.retryAfterSec) } });
         }
@@ -2699,12 +3046,12 @@ const server = http.createServer(async (req, res) => {
         const cw = Math.min(Number(row.crop_w), 1 - Number(row.crop_x));
         const ch = Math.min(Number(row.crop_h), 1 - Number(row.crop_y));
         const cachePath = await renderCropCached(row, Number(row.crop_x), Number(row.crop_y), cw, ch, size);
-        return serveFile(res, cachePath, mediaCacheControl, { Vary: 'Cookie, Authorization' });
+        return await serveFile(req, res, cachePath, mediaCacheControl, { Vary: 'Cookie, Authorization' });
       }
       const thumbAbs = safeResolve(THUMBS_DIR, row.thumb_path || row.file_path);
-      if (thumbAbs && fs.existsSync(thumbAbs)) return serveFile(res, thumbAbs, mediaCacheControl, { Vary: 'Cookie, Authorization' });
+      if (thumbAbs && fs.existsSync(thumbAbs)) return await serveFile(req, res, thumbAbs, mediaCacheControl, { Vary: 'Cookie, Authorization' });
       const mediaAbs = safeResolve(MEDIA_DIR, row.file_path);
-      if (mediaAbs && fs.existsSync(mediaAbs)) return serveFile(res, mediaAbs, mediaCacheControl, { Vary: 'Cookie, Authorization' });
+      if (mediaAbs && fs.existsSync(mediaAbs)) return await serveFile(req, res, mediaAbs, mediaCacheControl, { Vary: 'Cookie, Authorization' });
       return sendError(res, 404, 'Avatar not found');
     }
 
@@ -2769,6 +3116,7 @@ const server = http.createServer(async (req, res) => {
         try { db.exec('ROLLBACK'); } catch {}
         throw err;
       }
+      invalidateCaches();
       return sendJson(res, 200, { person: getPersonDetail(personId), media: getMediaDetail(mediaId) });
     }
 
@@ -2791,12 +3139,19 @@ const server = http.createServer(async (req, res) => {
       }
       const remainingLinks = db.prepare('SELECT COUNT(*) AS c FROM person_media WHERE media_id = ?').get(mediaId).c;
       const evCount = db.prepare('SELECT COUNT(*) AS c FROM evidence WHERE media_id = ?').get(mediaId).c;
+      invalidateCaches();
       return sendJson(res, 200, { ...getPersonDetail(personId), remaining_links: remainingLinks, evidence_count: evCount });
     }
 
     // Get / Update / Permanently Delete media item
     m = pathname.match(/^\/api\/media\/(\d+)$/);
     if (m && method === 'GET') {
+      if (role === 'public') {
+        const rl = publicApiLimiter.check(clientIpBucket);
+        if (!rl.allowed) {
+          return sendError(res, 429, 'Rate limit exceeded', { headers: { 'Retry-After': String(rl.retryAfterSec) } });
+        }
+      }
       const snap = role === 'public' ? getPrivacySnap().snap : null;
       const detail = getMediaDetail(Number(m[1]), role, snap);
       if (!detail) return sendError(res, 404, 'Media not found');
@@ -2885,6 +3240,7 @@ const server = http.createServer(async (req, res) => {
         throw err;
       }
 
+      invalidateCaches();
       return sendJson(res, 200, {
         media: getMediaDetail(mediaId),
         person: personId ? getPersonDetail(personId) : null,
@@ -2929,12 +3285,19 @@ const server = http.createServer(async (req, res) => {
           }
         }
       }
+      invalidateCaches();
       return sendJson(res, 200, { ok: true, deleted_id: mediaId, deleted_file: deletedFile, deleted_thumb: deletedThumb });
     }
 
     // Tag person on media
     m = pathname.match(/^\/api\/media\/(\d+)\/tags$/);
     if (m && method === 'GET') {
+      if (role === 'public') {
+        const rl = publicApiLimiter.check(clientIpBucket);
+        if (!rl.allowed) {
+          return sendError(res, 429, 'Rate limit exceeded', { headers: { 'Retry-After': String(rl.retryAfterSec) } });
+        }
+      }
       const mediaId = Number(m[1]);
       const snap = role === 'public' ? getPrivacySnap().snap : null;
       const detail = getMediaDetail(mediaId, role, snap);
@@ -2976,6 +3339,7 @@ const server = http.createServer(async (req, res) => {
         try { db.exec('ROLLBACK'); } catch {}
         throw err;
       }
+      invalidateCaches();
       return sendJson(res, 201, { media: getMediaDetail(mediaId), person: getPersonDetail(personId) });
     }
 
@@ -2996,6 +3360,7 @@ const server = http.createServer(async (req, res) => {
         try { db.exec('ROLLBACK'); } catch {}
         throw err;
       }
+      invalidateCaches();
       return sendJson(res, 200, { ok: true, media: getMediaDetail(mediaId) });
     }
 
@@ -3043,6 +3408,7 @@ const server = http.createServer(async (req, res) => {
         throw err;
       }
 
+      invalidateCaches();
       return sendJson(res, 201, getPersonDetail(personId));
     }
 
@@ -3091,6 +3457,7 @@ const server = http.createServer(async (req, res) => {
           throw err;
         }
       }
+      if (sets.length) invalidateCaches();
       const updated = db.prepare('SELECT * FROM evidence WHERE id = ?').get(evId);
       return sendJson(res, 200, { ok: true, evidence: updated });
     }
@@ -3099,6 +3466,7 @@ const server = http.createServer(async (req, res) => {
     m = pathname.match(/^\/api\/person-evidence\/(\d+)$/);
     if (m && method === 'DELETE') {
       db.prepare('DELETE FROM person_evidence WHERE id = ?').run(Number(m[1]));
+      invalidateCaches();
       return sendJson(res, 200, { ok: true });
     }
 
@@ -3112,6 +3480,7 @@ const server = http.createServer(async (req, res) => {
         INSERT INTO events (person_id, event_type, event_date, event_year, place, value, notes)
         VALUES (?, ?, ?, ?, ?, ?, ?)
       `).run(personId, (b.event_type || 'EVEN').toUpperCase(), b.event_date || '', ey, b.place || '', b.value || '', b.notes || '');
+      invalidateCaches();
       return sendJson(res, 201, getPersonDetail(personId));
     }
 
@@ -3141,6 +3510,7 @@ const server = http.createServer(async (req, res) => {
         try { db.exec('ROLLBACK'); } catch {}
         throw err;
       }
+      invalidateCaches();
       return sendJson(res, 200, existing.person_id ? getPersonDetail(existing.person_id) : { ok: true });
     }
     if (m && method === 'DELETE') {
@@ -3157,6 +3527,7 @@ const server = http.createServer(async (req, res) => {
         try { db.exec('ROLLBACK'); } catch {}
         throw err;
       }
+      invalidateCaches();
       return sendJson(res, 200, { ok: true });
     }
 
@@ -3213,6 +3584,7 @@ const server = http.createServer(async (req, res) => {
         throw err;
       }
 
+      invalidateCaches();
       return sendJson(res, 201, {
         ok: true,
         remark: getRemarkById(insertedId),
@@ -3302,6 +3674,7 @@ const server = http.createServer(async (req, res) => {
         throw err;
       }
 
+      invalidateCaches();
       return sendJson(res, 200, {
         ok: true,
         remark: getRemarkById(remarkId),
@@ -3326,6 +3699,7 @@ const server = http.createServer(async (req, res) => {
         throw err;
       }
 
+      invalidateCaches();
       return sendJson(res, 200, {
         ok: true,
         deleted_id: remarkId,
@@ -3334,19 +3708,24 @@ const server = http.createServer(async (req, res) => {
     }
 
     // Static files from public/
-    if (method === 'GET') {
+    if (method === 'GET' || method === 'HEAD') {
       const rel = pathname === '/' ? 'index.html' : pathname.slice(1);
       const target = safeResolve(PUBLIC_DIR, rel);
       if (!target) { res.writeHead(403); res.end('Forbidden'); return; }
-      return serveFile(res, target, 'no-cache');
+      return await serveFile(req, res, target, 'no-cache');
     }
 
     sendError(res, 404, 'Not found');
   } catch (err) {
     const status = Number(err.status) || 500;
     console.error(`[${new Date().toISOString()}] ${req.method} ${req.url} -> ${status}:`, err.message);
-    const safeMessage = status >= 500 ? 'Internal server error' : (err.message || 'Request failed');
-    sendError(res, status, safeMessage, { code: err.code, headers: err.headers || {} });
+    if (!res.headersSent) {
+      applySecurityHeaders(req, res, { isMedia: false });
+      const safeMessage = status >= 500 ? 'Internal server error' : (err.message || 'Request failed');
+      sendError(res, status, safeMessage, { code: err.code, headers: err.headers || {} });
+    } else if (!res.destroyed) {
+      res.destroy();
+    }
   }
 });
 

@@ -656,24 +656,34 @@ export class TreeCanvas {
     return true;
   }
 
+  _getFitTopInset(insets) {
+    const hasTopColPills = Boolean(
+      this.showGenGuides && this.layout?.genCols?.length && this.width >= 640
+    );
+    // Floating Gen -N column pills extend to insets.genTop + 16; keep clear breathing room below them
+    return hasTopColPills ? Math.max(insets.top, insets.genTop + 28) : insets.top;
+  }
+
   computeFitScale(padding = null) {
     const b = this.layout.bounds;
     const bw = Math.max(260, b.maxX - b.minX);
     const bh = Math.max(160, b.maxY - b.minY);
     const insets = this.getViewportInsets();
+    const topInset = this._getFitTopInset(insets);
     const padX = padding ?? (this.width < 640 ? 20 : 56);
     const padY = padding ?? (this.width < 640 ? 20 : 40);
     const availW = Math.max(180, this.width - insets.left - insets.right - padX * 2);
-    const availH = Math.max(160, this.height - insets.top - insets.bottom - padY * 2);
+    const availH = Math.max(160, this.height - topInset - insets.bottom - padY * 2);
     return Math.max(0.06, Math.min(1.15, Math.min(availW / bw, availH / bh)));
   }
 
   fitBounds(duration = 380, padding = null) {
     const b = this.layout.bounds;
     const insets = this.getViewportInsets();
+    const topInset = this._getFitTopInset(insets);
     const scale = this.computeFitScale(padding);
     const usableCx = (insets.left + (this.width - insets.right)) / 2;
-    const usableCy = (insets.top + (this.height - insets.bottom)) / 2;
+    const usableCy = (topInset + (this.height - insets.bottom)) / 2;
     const centerWorldX = (b.minX + b.maxX) / 2;
     const centerWorldY = (b.minY + b.maxY) / 2;
     const camX = centerWorldX - (usableCx - this.width / 2) / scale;

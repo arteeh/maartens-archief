@@ -8,6 +8,7 @@ export const USERNAME_RE = /^[a-z0-9._-]{3,32}$/;
 export const VALID_ROLES = ['reader', 'admin'];
 export const MIN_PASSWORD_LEN = 12;
 export const MAX_PASSWORD_LEN = 128;
+export const DEFAULT_TOKEN_EXPIRY_DAYS = 90;
 
 const SCRYPT_N = 32768;
 const SCRYPT_R = 8;
@@ -18,8 +19,15 @@ const SCRYPT_MAXMEM = 64 * 1024 * 1024;
 const SESSION_ABSOLUTE_DAYS = 30;
 const SESSION_IDLE_DAYS = 7;
 const SESSION_TOUCH_INTERVAL_MS = 5 * 60 * 1000;
+
 const LOCKOUT_THRESHOLD = 5;
-const LOCKOUT_MINUTES = 15;
+const LOCKOUT_BASE_MINUTES = 15;
+const LOCKOUT_MAX_MINUTES = 60;
+const ATTEMPT_IDLE_RESET_MS = 60 * 60 * 1000; // 1 hour idle resets failed_count
+const LOCK_CYCLE_RESET_MS = 24 * 60 * 60 * 1000; // 24 hours resets escalating cycle count
+const DISTRIBUTED_WINDOW_MS = 15 * 60 * 1000;
+const DISTRIBUTED_MIN_BUCKETS = 5;
+const DISTRIBUTED_TOTAL_FAILS = 25;
 
 // Precomputed valid hash for dummy constant-time verification on missing/locked accounts.
 const DUMMY_SALT = crypto.randomBytes(16);
@@ -27,6 +35,10 @@ const DUMMY_DERIVED = crypto.scryptSync('dummy-timing-equalization-value', DUMMY
   N: SCRYPT_N, r: SCRYPT_R, p: SCRYPT_P, maxmem: SCRYPT_MAXMEM,
 });
 const DUMMY_PASSWORD_HASH = `scrypt$${SCRYPT_N}$${SCRYPT_R}$${SCRYPT_P}$${DUMMY_SALT.toString('base64')}$${DUMMY_DERIVED.toString('base64')}`;
+
+function delayMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 export function sha256Hex(str) {
   return crypto.createHash('sha256').update(String(str)).digest('hex');
@@ -117,36 +129,149 @@ export function verifyPassword(password, storedHash) {
   });
 }
 
-function normalizeIp(raw) {
+export function normalizeIp(raw) {
   if (!raw) return '';
   let ip = String(raw).trim();
-  if (ip.startsWith('::ffff:')) ip = ip.slice(7);
-  return net.isIP(ip) ? ip : '';
+  const zoneIdx = ip.indexOf('%');
+  if (zoneIdx !== -1) ip = ip.slice(0, zoneIdx);
+  if (ip.toLowerCase().startsWith('::ffff:')) {
+    const mapped = ip.slice(7);
+    if (net.isIPv4(mapped)) return mapped;
+  }
+  return net.isIP(ip) ? ip.toLowerCase() : '';
 }
 
-export function getClientIp(req, trustProxy = false) {
-  if (trustProxy) {
-    const cfIp = normalizeIp(req.headers['cf-connecting-ip']);
-    if (cfIp) return cfIp;
+function expandIpv6Groups(ip) {
+  // Assumes net.isIPv6(ip) === true and lowercase
+  let work = ip;
+  const lastColon = work.lastIndexOf(':');
+  if (lastColon !== -1 && work.slice(lastColon + 1).includes('.')) {
+    const ipv4 = work.slice(lastColon + 1);
+    const octets = ipv4.split('.').map(Number);
+    if (octets.length !== 4 || octets.some(o => !Number.isInteger(o) || o < 0 || o > 255)) return null;
+    const hi = ((octets[0] << 8) | octets[1]).toString(16);
+    const lo = ((octets[2] << 8) | octets[3]).toString(16);
+    work = `${work.slice(0, lastColon)}:${hi}:${lo}`;
+  }
+  const halves = work.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':').filter(Boolean) : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':').filter(Boolean) : [];
+  const missing = 8 - (left.length + right.length);
+  if (halves.length === 1 && missing !== 0) return null;
+  if (halves.length === 2 && missing < 1) return null;
+  const groups = [
+    ...left,
+    ...Array(Math.max(0, missing)).fill('0'),
+    ...right,
+  ];
+  if (groups.length !== 8) return null;
+  return groups.map(g => g.padStart(4, '0'));
+}
+
+/**
+ * Normalize client IP for rate-limit & login-lockout bucketing:
+ * - IPv4 (and ::ffff: IPv4-mapped) -> exact IPv4
+ * - IPv6 -> canonical /64 network prefix (xxxx:xxxx:xxxx:xxxx::/64)
+ */
+export function normalizeIpBucket(raw) {
+  const ip = normalizeIp(raw);
+  if (!ip) return 'unknown';
+  if (net.isIPv4(ip)) return ip;
+  if (net.isIPv6(ip)) {
+    const groups = expandIpv6Groups(ip);
+    if (groups) {
+      return `${groups[0]}:${groups[1]}:${groups[2]}:${groups[3]}::/64`;
+    }
+  }
+  return ip;
+}
+
+/**
+ * Returns true if the TCP socket peer is loopback or a local container/bridge proxy peer
+ * (e.g., host loopback 127.0.0.1/::1 or Podman/Docker netavark gateway 10.x / 172.16-31.x / 192.168.x).
+ */
+export function isTrustedProxyPeer(rawAddr) {
+  const ip = normalizeIp(rawAddr);
+  if (!ip) return false;
+  if (net.isIPv4(ip)) {
+    const parts = ip.split('.').map(Number);
+    if (parts[0] === 127) return true; // loopback
+    if (parts[0] === 10) return true; // RFC1918 / Podman bridge
+    if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true; // RFC1918 / Docker bridge
+    if (parts[0] === 192 && parts[1] === 168) return true; // RFC1918
+    return false;
+  }
+  if (net.isIPv6(ip)) {
+    if (ip === '::1') return true;
+    const g = expandIpv6Groups(ip);
+    if (!g) return false;
+    const first = parseInt(g[0], 16);
+    if ((first & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
+    if ((first & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+    return false;
+  }
+  return false;
+}
+
+export function getClientIp(req, opts = {}) {
+  const trustProxy = typeof opts === 'boolean' ? opts : Boolean(opts?.trustProxy);
+  const trustCfHeaders = typeof opts === 'boolean' ? false : Boolean(opts?.trustCfHeaders);
+  const socketIp = normalizeIp(req.socket?.remoteAddress);
+
+  if (trustProxy && isTrustedProxyPeer(socketIp)) {
+    if (trustCfHeaders) {
+      const cfIp = normalizeIp(req.headers['cf-connecting-ip']);
+      if (cfIp) return cfIp;
+    }
     const xff = req.headers['x-forwarded-for'];
     if (typeof xff === 'string' && xff.trim()) {
-      for (const part of xff.split(',')) {
-        const candidate = normalizeIp(part);
+      // Take rightmost valid IP (appended by the trusted reverse proxy, cannot be forged on the left)
+      const parts = xff.split(',');
+      for (let i = parts.length - 1; i >= 0; i--) {
+        const candidate = normalizeIp(parts[i]);
         if (candidate) return candidate;
       }
     }
   }
-  return normalizeIp(req.socket?.remoteAddress) || 'unknown';
+  return socketIp || 'unknown';
 }
 
-export function isSecureRequest(req, trustProxy = false) {
-  if (process.env.COOKIE_SECURE === 'true') return true;
+export function extractRequestHostname(req, trustProxy = false) {
+  const socketIp = normalizeIp(req.socket?.remoteAddress);
+  const useProxy = trustProxy && isTrustedProxyPeer(socketIp);
+  const rawHost = (useProxy && req.headers['x-forwarded-host'])
+    ? String(req.headers['x-forwarded-host']).split(',')[0].trim()
+    : String(req.headers.host || '').trim();
+  if (!rawHost) return '';
+  if (rawHost.startsWith('[')) {
+    const end = rawHost.indexOf(']');
+    return end > 0 ? rawHost.slice(1, end).toLowerCase() : '';
+  }
+  const colonIdx = rawHost.indexOf(':');
+  return (colonIdx !== -1 ? rawHost.slice(0, colonIdx) : rawHost).toLowerCase();
+}
+
+export function isLoopbackHost(hostname) {
+  const h = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  return h === 'localhost' || h === '127.0.0.1' || h === '::1';
+}
+
+/**
+ * True iff THIS HTTP request actually arrived over TLS/HTTPS (either direct TLS or via trusted proxy X-Forwarded-Proto: https).
+ */
+export function isTransportSecure(req, trustProxy = false) {
   if (req.socket?.encrypted) return true;
-  if (trustProxy) {
+  if (trustProxy && isTrustedProxyPeer(req.socket?.remoteAddress)) {
     const xfp = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
     if (xfp === 'https') return true;
   }
   return false;
+}
+
+export function isSecureRequest(req, trustProxy = false) {
+  if (process.env.COOKIE_SECURE === 'true') return true;
+  return isTransportSecure(req, trustProxy);
 }
 
 export function parseCookies(req) {
@@ -191,7 +316,9 @@ export function validateOrigin(req, trustProxy = false) {
     return false;
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-  const rawHost = (trustProxy && req.headers['x-forwarded-host'])
+  const socketIp = normalizeIp(req.socket?.remoteAddress);
+  const useProxy = trustProxy && isTrustedProxyPeer(socketIp);
+  const rawHost = (useProxy && req.headers['x-forwarded-host'])
     ? String(req.headers['x-forwarded-host']).split(',')[0].trim()
     : String(req.headers.host || '').trim();
   if (!rawHost) return false;
@@ -317,18 +444,36 @@ export function openAuthDb(authDbPath) {
       details_json   TEXT NOT NULL DEFAULT '{}'
     );
 
+    CREATE TABLE IF NOT EXISTS login_attempts (
+      account_key     TEXT NOT NULL,
+      ip_bucket       TEXT NOT NULL,
+      failed_count    INTEGER NOT NULL DEFAULT 0,
+      lock_cycles     INTEGER NOT NULL DEFAULT 0,
+      first_failed_at INTEGER NOT NULL,
+      last_failed_at  INTEGER NOT NULL,
+      locked_until    INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (account_key, ip_bucket)
+    );
+
     CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
-    CREATE INDEX IF NOT EXISTS idx_sessions_exp ON sessions(expires_at);
+    CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
     CREATE INDEX IF NOT EXISTS idx_tokens_user ON api_tokens(user_id);
-    CREATE INDEX IF NOT EXISTS idx_tokens_hash ON api_tokens(token_hash);
-    CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_log(timestamp DESC);
+    CREATE INDEX IF NOT EXISTS idx_audit_time ON audit_log(timestamp);
+    CREATE INDEX IF NOT EXISTS idx_login_attempts_acct ON login_attempts(account_key, last_failed_at);
+    CREATE INDEX IF NOT EXISTS idx_login_attempts_time ON login_attempts(last_failed_at);
 
     CREATE TRIGGER IF NOT EXISTS trg_users_updated AFTER UPDATE ON users
     BEGIN
       UPDATE users SET updated_at = datetime('now') WHERE id = NEW.id;
     END;
   `);
+
   ensurePrivatePerms(authDbPath);
+
+  const parsedRetention = Number(process.env.AUDIT_RETENTION_DAYS);
+  const auditRetentionDays = (Number.isFinite(parsedRetention) && parsedRetention >= 1)
+    ? Math.floor(parsedRetention)
+    : 90;
 
   const lastSessionTouch = new Map();
   const lastTokenTouch = new Map();
@@ -347,22 +492,41 @@ export function openAuthDb(authDbPath) {
         JSON.stringify(details || {}).slice(0, 2000)
       );
     } catch (err) {
-      console.error('Audit log insert failed:', err.message);
+      console.error('Audit log error:', err.message);
     }
   }
 
   function cleanupExpiredSessions() {
     try {
-      authDb.prepare(
-        "DELETE FROM sessions WHERE expires_at <= datetime('now') OR idle_expires_at <= datetime('now')"
-      ).run();
+      authDb.prepare(`
+        DELETE FROM sessions
+        WHERE expires_at <= datetime('now') OR idle_expires_at <= datetime('now')
+      `).run();
+      const staleCutoff = Date.now() - LOCK_CYCLE_RESET_MS;
+      authDb.prepare('DELETE FROM login_attempts WHERE last_failed_at < ? AND locked_until <= ?').run(staleCutoff, Date.now());
     } catch (err) {
-      console.error('Session cleanup failed:', err.message);
+      console.error('Session cleanup error:', err.message);
     }
   }
 
+  function pruneAuditLog(days = auditRetentionDays) {
+    try {
+      const d = Math.max(1, Math.floor(Number(days) || 90));
+      const info = authDb.prepare("DELETE FROM audit_log WHERE timestamp < datetime('now', '-' || ? || ' days')").run(d);
+      return Number(info.changes || 0);
+    } catch (err) {
+      console.error('Audit log prune error:', err.message);
+      return 0;
+    }
+  }
+
+  cleanupExpiredSessions();
+  pruneAuditLog();
+
   const cleanupTimer = setInterval(cleanupExpiredSessions, 15 * 60 * 1000);
   cleanupTimer.unref();
+  const auditPruneTimer = setInterval(() => pruneAuditLog(), 24 * 60 * 60 * 1000);
+  auditPruneTimer.unref();
 
   function createSessionRow(userId, ip, userAgent) {
     const rawToken = crypto.randomBytes(32).toString('base64url');
@@ -465,26 +629,58 @@ export function openAuthDb(authDbPath) {
     return { role: 'public', authMethod: 'none', user: null, csrfToken: null, invalidBearer: false };
   }
 
-  async function loginWithPassword({ username, password, ip, userAgent }) {
+  async function loginWithPassword({ username, password, ip, ipBucket = null, userAgent }) {
     const uname = String(username ?? '').trim();
+    const accountKey = uname.toLowerCase();
+    const bucket = ipBucket || normalizeIpBucket(ip);
     const pwd = typeof password === 'string' ? password : '';
+    const nowMs = Date.now();
+
     const user = uname
       ? authDb.prepare('SELECT * FROM users WHERE username = ? COLLATE NOCASE LIMIT 1').get(uname)
       : null;
 
-    const nowRow = authDb.prepare("SELECT datetime('now') AS now").get();
-    const isLocked = Boolean(user && user.locked_until && user.locked_until > nowRow.now);
+    // Inspect per-(account_key, ip_bucket) throttle/lock state
+    const attempt = accountKey
+      ? authDb.prepare('SELECT * FROM login_attempts WHERE account_key = ? AND ip_bucket = ?').get(accountKey, bucket)
+      : null;
 
-    if (!user || !user.is_active || isLocked || !pwd || pwd.length > MAX_PASSWORD_LEN) {
+    const isBucketLocked = Boolean(attempt && attempt.locked_until > nowMs);
+
+    // Distributed credential-stuffing check across multiple distinct IP buckets
+    let isDistributedThrottled = false;
+    if (accountKey && !isBucketLocked) {
+      const dist = authDb.prepare(`
+        SELECT COUNT(*) AS distinct_buckets, COALESCE(SUM(failed_count), 0) AS total_fails
+        FROM login_attempts
+        WHERE account_key = ? AND last_failed_at >= ?
+      `).get(accountKey, nowMs - DISTRIBUTED_WINDOW_MS);
+      if (dist && dist.distinct_buckets >= DISTRIBUTED_MIN_BUCKETS && dist.total_fails >= DISTRIBUTED_TOTAL_FAILS) {
+        isDistributedThrottled = true;
+      }
+    }
+
+    if (!user || !user.is_active || isBucketLocked || isDistributedThrottled || !pwd || pwd.length > MAX_PASSWORD_LEN) {
       // Constant-time scrypt equalization against username/lockout enumeration
       await verifyPassword(pwd || 'x', DUMMY_PASSWORD_HASH);
       audit({
         actorUserId: user ? user.id : null,
-        actorUsername: uname.toLowerCase(),
+        actorUsername: accountKey,
         action: 'login_failed',
-        target: uname.toLowerCase(),
+        target: accountKey,
         ip,
-        details: { reason: !user ? 'unknown_user' : !user.is_active ? 'inactive' : isLocked ? 'locked' : 'invalid_input' },
+        details: {
+          ip_bucket: bucket,
+          reason: !user
+            ? 'unknown_user'
+            : !user.is_active
+              ? 'inactive'
+              : isBucketLocked
+                ? 'ip_bucket_locked'
+                : isDistributedThrottled
+                  ? 'distributed_throttled'
+                  : 'invalid_input',
+        },
       });
       return { ok: false };
     }
@@ -492,33 +688,77 @@ export function openAuthDb(authDbPath) {
     const match = await verifyPassword(pwd, user.password_hash);
     if (!match) {
       let lockedNow = false;
+      let nextCount = 1;
+      let nextCycles = 0;
+      let lockMinutes = 0;
+
       authDb.exec('BEGIN IMMEDIATE');
       try {
-        const fresh = authDb.prepare('SELECT failed_login_count FROM users WHERE id = ?').get(user.id);
-        const nextCount = (fresh ? fresh.failed_login_count : 0) + 1;
+        const fresh = authDb.prepare(
+          'SELECT failed_count, lock_cycles, first_failed_at, last_failed_at, locked_until FROM login_attempts WHERE account_key = ? AND ip_bucket = ?'
+        ).get(accountKey, bucket);
+
+        let baseCount = 0;
+        let baseCycles = 0;
+        let firstAt = nowMs;
+
+        if (fresh) {
+          const lockExpired = fresh.locked_until > 0 && fresh.locked_until <= nowMs;
+          const idleExpired = (nowMs - fresh.last_failed_at) > ATTEMPT_IDLE_RESET_MS;
+          const cycleExpired = (nowMs - fresh.last_failed_at) > LOCK_CYCLE_RESET_MS;
+
+          // Cleanly reset failed_count after a lock expires or idle window elapses
+          baseCount = (lockExpired || idleExpired) ? 0 : fresh.failed_count;
+          baseCycles = cycleExpired ? 0 : fresh.lock_cycles;
+          firstAt = (lockExpired || idleExpired) ? nowMs : fresh.first_failed_at;
+        }
+
+        nextCount = baseCount + 1;
+        nextCycles = baseCycles;
+        let nextLockedUntil = 0;
+
         if (nextCount >= LOCKOUT_THRESHOLD) {
           lockedNow = true;
-          authDb.prepare(`
-            UPDATE users
-            SET failed_login_count = ?,
-                locked_until = datetime('now', '+' || ? || ' minutes')
-            WHERE id = ?
-          `).run(nextCount, LOCKOUT_MINUTES, user.id);
-        } else {
-          authDb.prepare('UPDATE users SET failed_login_count = ? WHERE id = ?').run(nextCount, user.id);
+          nextCycles = baseCycles + 1;
+          lockMinutes = Math.min(LOCKOUT_MAX_MINUTES, LOCKOUT_BASE_MINUTES * (2 ** (nextCycles - 1)));
+          nextLockedUntil = nowMs + lockMinutes * 60_000;
         }
+
+        authDb.prepare(`
+          INSERT INTO login_attempts (account_key, ip_bucket, failed_count, lock_cycles, first_failed_at, last_failed_at, locked_until)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(account_key, ip_bucket) DO UPDATE SET
+            failed_count = excluded.failed_count,
+            lock_cycles = excluded.lock_cycles,
+            first_failed_at = excluded.first_failed_at,
+            last_failed_at = excluded.last_failed_at,
+            locked_until = excluded.locked_until
+        `).run(accountKey, bucket, nextCount, nextCycles, firstAt, nowMs, nextLockedUntil);
+
         authDb.exec('COMMIT');
       } catch (err) {
         try { authDb.exec('ROLLBACK'); } catch {}
         throw err;
       }
+
+      // Progressive backoff per (account, ip_bucket) on repeated misses before full lock
+      if (!lockedNow && nextCount >= 3) {
+        await delayMs(nextCount === 3 ? 250 : 500);
+      }
+
       audit({
         actorUserId: user.id,
         actorUsername: user.username,
-        action: lockedNow ? 'account_locked' : 'login_failed',
+        action: lockedNow ? 'account_ip_locked' : 'login_failed',
         target: user.username,
         ip,
-        details: { reason: 'bad_password', locked: lockedNow },
+        details: {
+          ip_bucket: bucket,
+          reason: 'bad_password',
+          failed_count: nextCount,
+          locked: lockedNow,
+          lock_minutes: lockMinutes || undefined,
+        },
       });
       return { ok: false };
     }
@@ -526,6 +766,7 @@ export function openAuthDb(authDbPath) {
     let session;
     authDb.exec('BEGIN IMMEDIATE');
     try {
+      authDb.prepare('DELETE FROM login_attempts WHERE account_key = ? AND ip_bucket = ?').run(accountKey, bucket);
       authDb.prepare(`
         UPDATE users
         SET failed_login_count = 0, locked_until = NULL, last_login_at = datetime('now')
@@ -545,6 +786,7 @@ export function openAuthDb(authDbPath) {
       action: 'login_success',
       target: freshUser.username,
       ip,
+      details: { ip_bucket: bucket },
     });
     return {
       ok: true,
@@ -570,7 +812,7 @@ export function openAuthDb(authDbPath) {
     }
   }
 
-  async function changePassword({ userId, currentPassword, newPassword, currentSessionId, ip, userAgent }) {
+  async function changePassword({ userId, currentPassword, newPassword, revokeTokens = false, currentSessionId, ip, userAgent }) {
     validatePassword(newPassword);
     const user = authDb.prepare('SELECT * FROM users WHERE id = ? AND is_active = 1').get(userId);
     if (!user) throw Object.assign(new Error('User not found'), { status: 404 });
@@ -585,6 +827,8 @@ export function openAuthDb(authDbPath) {
 
     const nextHash = await hashPassword(newPassword);
     let newSession = null;
+    let tokensRevoked = 0;
+
     authDb.exec('BEGIN IMMEDIATE');
     try {
       authDb.prepare(`
@@ -592,8 +836,13 @@ export function openAuthDb(authDbPath) {
         SET password_hash = ?, must_change_password = 0, failed_login_count = 0, locked_until = NULL
         WHERE id = ?
       `).run(nextHash, userId);
+      authDb.prepare('DELETE FROM login_attempts WHERE account_key = ?').run(user.username.toLowerCase());
       // Revoke ALL existing sessions (including old current session)
       authDb.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+      if (revokeTokens) {
+        const revTok = authDb.prepare("UPDATE api_tokens SET revoked_at = datetime('now') WHERE user_id = ? AND revoked_at IS NULL").run(userId);
+        tokensRevoked = Number(revTok.changes || 0);
+      }
       if (currentSessionId) {
         newSession = createSessionRow(userId, ip, userAgent);
       }
@@ -610,11 +859,13 @@ export function openAuthDb(authDbPath) {
       action: 'password_changed',
       target: freshUser.username,
       ip,
+      details: { tokens_revoked: tokensRevoked },
     });
     return {
       user: sanitizeUser(freshUser),
       rawToken: newSession ? newSession.rawToken : null,
       csrfToken: newSession ? newSession.csrfToken : null,
+      tokens_revoked: tokensRevoked,
     };
   }
 
@@ -629,18 +880,22 @@ export function openAuthDb(authDbPath) {
 
   function listUsers() {
     cleanupExpiredSessions();
+    const nowMs = Date.now();
     const rows = authDb.prepare(`
       SELECT u.id, u.username, u.display_name, u.role, u.is_active, u.must_change_password,
              u.failed_login_count, u.locked_until, u.created_at, u.updated_at, u.last_login_at,
              (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id
-              AND s.expires_at > datetime('now') AND s.idle_expires_at > datetime('now')) AS active_sessions
+              AND s.expires_at > datetime('now') AND s.idle_expires_at > datetime('now')) AS active_sessions,
+             (SELECT COUNT(*) FROM login_attempts la WHERE la.account_key = LOWER(u.username) AND la.locked_until > ?) AS locked_ip_buckets,
+             (SELECT MAX(la.locked_until) FROM login_attempts la WHERE la.account_key = LOWER(u.username) AND la.locked_until > ?) AS max_bucket_lock
       FROM users u
       ORDER BY CASE u.role WHEN 'admin' THEN 0 ELSE 1 END, u.username ASC
-    `).all();
+    `).all(nowMs, nowMs);
     return rows.map(r => ({
       ...sanitizeUser(r),
       failed_login_count: r.failed_login_count,
-      locked_until: r.locked_until,
+      locked_until: r.max_bucket_lock ? new Date(r.max_bucket_lock).toISOString() : null,
+      locked_ip_buckets: r.locked_ip_buckets || 0,
       active_sessions: r.active_sessions,
     }));
   }
@@ -710,6 +965,7 @@ export function openAuthDb(authDbPath) {
 
     const shouldRevoke = nextActive === 0 || nextHash !== null;
     const changed = [];
+    let tokensRevoked = 0;
 
     authDb.exec('BEGIN IMMEDIATE');
     try {
@@ -729,8 +985,16 @@ export function openAuthDb(authDbPath) {
       }
       vals.push(id);
       authDb.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`).run(...vals);
+      if (nextHash || unlock) {
+        authDb.prepare('DELETE FROM login_attempts WHERE account_key = ?').run(existing.username.toLowerCase());
+      }
       if (shouldRevoke) {
         authDb.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+      }
+      // M6: Automatically revoke all API tokens when an admin resets a user's password
+      if (nextHash !== null) {
+        const revTok = authDb.prepare("UPDATE api_tokens SET revoked_at = datetime('now') WHERE user_id = ? AND revoked_at IS NULL").run(id);
+        tokensRevoked = Number(revTok.changes || 0);
       }
       authDb.exec('COMMIT');
     } catch (err) {
@@ -745,7 +1009,7 @@ export function openAuthDb(authDbPath) {
       action: 'user_updated',
       target: updated.username,
       ip,
-      details: { changed, sessions_revoked: shouldRevoke },
+      details: { changed, sessions_revoked: shouldRevoke, tokens_revoked: tokensRevoked },
     });
     return sanitizeUser(updated);
   }
@@ -761,6 +1025,7 @@ export function openAuthDb(authDbPath) {
     }
     authDb.exec('BEGIN IMMEDIATE');
     try {
+      authDb.prepare('DELETE FROM login_attempts WHERE account_key = ?').run(existing.username.toLowerCase());
       authDb.prepare('DELETE FROM users WHERE id = ?').run(id);
       authDb.exec('COMMIT');
     } catch (err) {
@@ -803,7 +1068,7 @@ export function openAuthDb(authDbPath) {
     `).all();
   }
 
-  function createToken({ userId, label = '', expiresInDays = null, actor = null, ip = '' }) {
+  function createToken({ userId, label = '', expiresInDays = DEFAULT_TOKEN_EXPIRY_DAYS, actor = null, ip = '' }) {
     const targetUser = authDb.prepare('SELECT id, username, role, is_active FROM users WHERE id = ?').get(userId);
     if (!targetUser) throw Object.assign(new Error('User not found'), { status: 404 });
     const cleanLabel = String(label || '').trim().slice(0, 80) || 'API Token';
@@ -814,10 +1079,11 @@ export function openAuthDb(authDbPath) {
     const hash = sha256Hex(rawToken);
     params.push(targetUser.id, cleanLabel, prefix, hash);
 
-    if (expiresInDays !== null && expiresInDays !== undefined && expiresInDays !== '') {
-      const days = Number(expiresInDays);
+    const effExpiry = expiresInDays === undefined ? DEFAULT_TOKEN_EXPIRY_DAYS : expiresInDays;
+    if (effExpiry !== null && effExpiry !== '' && effExpiry !== 0 && effExpiry !== 'never') {
+      const days = Number(effExpiry);
       if (!Number.isInteger(days) || days < 1 || days > 3650) {
-        throw Object.assign(new Error('expires_in_days must be an integer between 1 and 3650'), { status: 400 });
+        throw Object.assign(new Error('expires_in_days must be an integer between 1 and 3650 (or null for no expiry)'), { status: 400 });
       }
       expiresClause = "datetime('now', '+' || ? || ' days')";
       params.push(days);
@@ -884,6 +1150,7 @@ export function openAuthDb(authDbPath) {
     db: authDb,
     audit,
     cleanupExpiredSessions,
+    pruneAuditLog,
     resolveRequestAuth,
     loginWithPassword,
     logoutSession,
@@ -900,6 +1167,7 @@ export function openAuthDb(authDbPath) {
     findUserByUsername,
     close() {
       clearInterval(cleanupTimer);
+      clearInterval(auditPruneTimer);
       try { authDb.close(); } catch {}
     },
   };
