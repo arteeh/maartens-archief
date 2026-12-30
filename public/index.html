@@ -76,10 +76,36 @@
         <div class="topbar-group mode-group">
           <span class="mobile-section-label" data-i18n="toolbar.view_mode_label">Tree view</span>
           <div class="segmented" id="mode-switcher" role="tablist">
-            <button class="seg-btn active" data-mode="hourglass" data-i18n="toolbar.mode_hourglass" data-i18n-title="toolbar.mode_hourglass_title" title="Geni-style focus view: ancestors + spouses + siblings + descendants">Focus</button>
-            <button class="seg-btn" data-mode="full" data-i18n="toolbar.mode_full" data-i18n-title="toolbar.mode_full_title" title="Entire family tree laid out by generation">Full Tree</button>
-            <button class="seg-btn" data-mode="ancestors" data-i18n="toolbar.mode_ancestors" data-i18n-title="toolbar.mode_ancestors_title" title="Upward pedigree chart">Ancestors</button>
-            <button class="seg-btn" data-mode="descendants" data-i18n="toolbar.mode_descendants" data-i18n-title="toolbar.mode_descendants_title" title="Downward descendant chart">Descendants</button>
+            <button type="button" class="seg-btn active" data-mode="hourglass" data-i18n="toolbar.mode_hourglass" data-i18n-title="toolbar.mode_hourglass_title" title="Vertical focus view: ancestors + spouses + siblings + descendants (1)">Focus</button>
+            <button type="button" class="seg-btn" data-mode="compass" data-i18n="toolbar.mode_compass" data-i18n-title="toolbar.mode_compass_title" title="Compass view: paternal ← | maternal → | siblings ↑ | descendants ↓ (2)">Compass</button>
+            <button type="button" class="seg-btn" data-mode="horizontal" data-i18n="toolbar.mode_horizontal" data-i18n-title="toolbar.mode_horizontal_title" title="90° widescreen pedigree: descendants ← | focus | ancestors → (3)">Horizontal</button>
+            <button type="button" class="seg-btn" data-mode="fan" data-i18n="toolbar.mode_fan" data-i18n-title="toolbar.mode_fan_title" title="Concentric ancestor fan sunburst chart (4)">Fan</button>
+            <button type="button" class="seg-btn seg-btn-mobile-only" data-mode="ancestors" data-i18n="toolbar.mode_ancestors" data-i18n-title="toolbar.mode_ancestors_title" title="Upward pedigree chart (5)">Ancestors</button>
+            <button type="button" class="seg-btn seg-btn-mobile-only" data-mode="descendants" data-i18n="toolbar.mode_descendants" data-i18n-title="toolbar.mode_descendants_title" title="Downward descendant chart (6)">Descendants</button>
+            <div class="mode-more-wrap" id="mode-more-wrap">
+              <button type="button" class="seg-btn mode-more-btn" id="btn-mode-more" aria-haspopup="menu" aria-expanded="false" data-i18n-title="toolbar.mode_more_title" title="More tree views (Ancestors, Descendants)">
+                <span id="mode-more-label" data-i18n="toolbar.mode_more">More</span>
+                <span class="mode-more-caret" aria-hidden="true">▾</span>
+              </button>
+              <div id="mode-more-menu" class="mode-more-menu hidden" role="menu">
+                <button type="button" class="mode-more-item" data-mode="ancestors" role="menuitem">
+                  <span class="mode-more-icon" aria-hidden="true">↑</span>
+                  <span class="mode-more-text">
+                    <strong data-i18n="toolbar.mode_ancestors">Ancestors</strong>
+                    <small data-i18n="toolbar.mode_ancestors_short">Upward pedigree</small>
+                  </span>
+                  <kbd class="mode-kbd">5</kbd>
+                </button>
+                <button type="button" class="mode-more-item" data-mode="descendants" role="menuitem">
+                  <span class="mode-more-icon" aria-hidden="true">↓</span>
+                  <span class="mode-more-text">
+                    <strong data-i18n="toolbar.mode_descendants">Descendants</strong>
+                    <small data-i18n="toolbar.mode_descendants_short">Downward lineage</small>
+                  </span>
+                  <kbd class="mode-kbd">6</kbd>
+                </button>
+              </div>
+            </div>
           </div>
 
           <label class="depth-control" id="depth-wrap" title="Generations shown" data-i18n-title="toolbar.gen_title">
@@ -87,7 +113,9 @@
             <span class="depth-label-full" data-i18n="toolbar.generations_label">Generations</span>
             <select id="depth-select">
               <option value="3">3</option>
+              <option value="4">4</option>
               <option value="5">5</option>
+              <option value="6">6</option>
               <option value="8" selected>8</option>
               <option value="15" data-i18n="toolbar.gen_all">All</option>
             </select>

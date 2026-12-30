@@ -1,4 +1,4 @@
-import { buildGraph, computeLayout, computeLineage, CARD_W, CARD_H } from './layout.js';
+import { buildGraph, computeLayout, computeLineage, CARD_W, CARD_H, VALID_MODES } from './layout.js';
 import { TreeCanvas } from './canvas.js';
 import {
   initI18n, t, formatDate, formatNumber, formatBytes, getLocale, setLocale,
@@ -25,7 +25,7 @@ const state = {
   treeData: null,
   graph: null,
   layout: null,
-  mode: 'hourglass', // hourglass | full | ancestors | descendants
+  mode: 'hourglass', // hourglass | compass | horizontal | fan | ancestors | descendants
   depth: 8,
   rootId: null,
   focusId: null,
@@ -72,6 +72,9 @@ const searchInput = document.getElementById('search-input');
 const searchClearBtn = document.getElementById('search-clear-btn');
 const searchResults = document.getElementById('search-results');
 const modeSwitcher = document.getElementById('mode-switcher');
+const btnModeMore = document.getElementById('btn-mode-more');
+const modeMoreLabel = document.getElementById('mode-more-label');
+const modeMoreMenu = document.getElementById('mode-more-menu');
 const depthWrap = document.getElementById('depth-wrap');
 const depthSelect = document.getElementById('depth-select');
 const btnHome = document.getElementById('btn-home');
@@ -231,6 +234,7 @@ const treeCanvas = new TreeCanvas(canvasEl, minimapEl, {
     if (state.quickAdd) positionQuickAddOverlay();
   },
   onBackgroundClick() {
+    closeModeMoreMenu();
     if (isMobileMenuOpen()) {
       setMobileMenuOpen(false);
       return;
@@ -300,12 +304,13 @@ applyTheme(state.theme);
 function readHash() {
   const h = new URLSearchParams(location.hash.replace(/^#/, ''));
   const mode = h.get('mode');
-  if (['hourglass', 'full', 'ancestors', 'descendants'].includes(mode)) state.mode = mode;
-  const focus = Number(h.get('focus'));
+  if (VALID_MODES.includes(mode)) state.mode = mode;
+  else if (mode === 'full') state.mode = 'hourglass';
+  const focus = Number(h.get('focus') || h.get('id'));
   if (focus > 0) state.focusId = focus;
   const person = Number(h.get('person'));
   state.selectedId = person > 0 ? person : null;
-  const depth = Number(h.get('depth'));
+  const depth = Number(h.get('depth') || h.get('gen'));
   if (depth > 0) state.depth = depth;
 }
 
@@ -355,7 +360,12 @@ function positionQuickAddOverlay() {
 }
 
 function openQuickAdd(personId, nodeKey = null) {
+  if (!isAdmin()) return;
   if (!state.graph?.personById.has(personId)) return;
+  if (state.mode === 'fan') {
+    state.mode = 'hourglass';
+    rebuildLayout({ recenter: true, fit: false });
+  }
   setMobileMenuOpen(false);
   if (window.innerWidth <= 768 && !inspector.classList.contains('hidden')) {
     closeInspector();
@@ -530,12 +540,17 @@ function rebuildLayout({ recenter = false, fit = false } = {}) {
     lineage,
   });
 
-  // Update mode buttons & depth visibility
-  for (const btn of modeSwitcher.querySelectorAll('.seg-btn')) {
-    btn.classList.toggle('active', btn.dataset.mode === state.mode);
+  // Update mode buttons, 'More' dropdown state, & depth selector
+  syncModeControls();
+  depthWrap.classList.remove('hidden');
+  const depthStr = String(state.depth);
+  if (![...depthSelect.options].some(o => o.value === depthStr)) {
+    const opt = document.createElement('option');
+    opt.value = depthStr;
+    opt.textContent = depthStr;
+    depthSelect.appendChild(opt);
   }
-  depthWrap.classList.toggle('hidden', state.mode === 'full');
-  depthSelect.value = String(state.depth);
+  depthSelect.value = depthStr;
 
   // Update focus breadcrumb pill
   const fp = state.graph.personById.get(state.focusId);
@@ -548,10 +563,19 @@ function rebuildLayout({ recenter = false, fit = false } = {}) {
     focusBar.classList.add('hidden');
   }
 
-  if (fit) {
+  if (state.mode === 'fan') {
+    if (fit || recenter) treeCanvas.fitBounds(320);
+  } else if (fit === 'smart') {
+    const fs = treeCanvas.computeFitScale();
+    if (fs >= 0.44) {
+      treeCanvas.fitBounds(320);
+    } else if (state.focusId) {
+      treeCanvas.centerOnPerson(state.focusId, state.mode === 'compass' ? 0.66 : 0.78, 320);
+    }
+  } else if (fit) {
     treeCanvas.fitBounds(320);
   } else if (recenter && state.focusId) {
-    treeCanvas.centerOnPerson(state.focusId, state.mode === 'full' ? 0.85 : 0.88, 320);
+    treeCanvas.centerOnPerson(state.focusId, state.mode === 'compass' ? 0.72 : 0.88, 320);
   }
 
   if (state.quickAdd) {
@@ -3403,21 +3427,61 @@ if (mobileMenuBackdrop) {
   mobileMenuBackdrop.addEventListener('click', () => setMobileMenuOpen(false));
 }
 
-for (const btn of modeSwitcher.querySelectorAll('.seg-btn')) {
+const SECONDARY_MODES = new Set(['ancestors', 'descendants']);
+
+function closeModeMoreMenu() {
+  if (modeMoreMenu) modeMoreMenu.classList.add('hidden');
+  if (btnModeMore) btnModeMore.setAttribute('aria-expanded', 'false');
+}
+
+function syncModeControls() {
+  for (const btn of modeSwitcher.querySelectorAll('[data-mode]')) {
+    btn.classList.toggle('active', btn.dataset.mode === state.mode);
+  }
+  const isSecondary = SECONDARY_MODES.has(state.mode);
+  if (btnModeMore) btnModeMore.classList.toggle('active', isSecondary);
+  if (modeMoreLabel) {
+    modeMoreLabel.textContent = isSecondary
+      ? t(`toolbar.mode_${state.mode}`)
+      : t('toolbar.mode_more');
+  }
+}
+
+function setMode(newMode) {
+  if (!VALID_MODES.includes(newMode)) return;
+  closeModeMoreMenu();
+  setMobileMenuOpen(false);
+  if (newMode === state.mode) return;
+  closeQuickAdd();
+  state.mode = newMode;
+  rebuildLayout({ recenter: false, fit: newMode === 'fan' ? true : 'smart' });
+}
+
+for (const btn of modeSwitcher.querySelectorAll('[data-mode]')) {
   btn.addEventListener('click', () => {
-    const newMode = btn.dataset.mode;
-    setMobileMenuOpen(false);
-    if (newMode === state.mode) return;
-    closeQuickAdd();
-    state.mode = newMode;
-    rebuildLayout({ recenter: newMode === 'full', fit: newMode !== 'full' });
+    setMode(btn.dataset.mode);
+  });
+}
+
+if (btnModeMore && modeMoreMenu) {
+  btnModeMore.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const opening = modeMoreMenu.classList.contains('hidden');
+    closeUserDropdown();
+    modeMoreMenu.classList.toggle('hidden', !opening);
+    btnModeMore.setAttribute('aria-expanded', opening ? 'true' : 'false');
+  });
+  document.addEventListener('click', (e) => {
+    if (!modeMoreMenu.classList.contains('hidden') && !btnModeMore.contains(e.target) && !modeMoreMenu.contains(e.target)) {
+      closeModeMoreMenu();
+    }
   });
 }
 
 depthSelect.addEventListener('change', () => {
   closeQuickAdd();
   state.depth = Number(depthSelect.value);
-  rebuildLayout({ recenter: false, fit: true });
+  rebuildLayout({ recenter: false, fit: state.mode === 'fan' ? true : 'smart' });
   setMobileMenuOpen(false);
 });
 
@@ -3474,6 +3538,7 @@ if (btnLang) {
       }
       treeCanvas.requestRender();
     }
+    syncModeControls();
     updateAuthUI();
     updateBranchDropdown(state.treeData?.featured_roots || []);
     if (state.selectedDetail) renderInspector(state.selectedDetail);
@@ -3488,6 +3553,11 @@ btnZoomIn.addEventListener('click', () => treeCanvas.zoomBy(1.25));
 btnZoomOut.addEventListener('click', () => treeCanvas.zoomBy(0.8));
 btnFit.addEventListener('click', () => treeCanvas.fitBounds(360));
 btnCenter.addEventListener('click', () => {
+  if (state.mode === 'fan') {
+    if (state.selectedId && state.selectedId !== state.focusId && treeCanvas.centerOnPerson(state.selectedId, 0.92)) return;
+    treeCanvas.fitBounds(360);
+    return;
+  }
   if (state.selectedId && treeCanvas.centerOnPerson(state.selectedId, 0.9)) return;
   if (state.focusId) treeCanvas.centerOnPerson(state.focusId, 0.9);
 });
@@ -3518,6 +3588,7 @@ if (inspCloseBtnDesktop) inspCloseBtnDesktop.addEventListener('click', closeInsp
 window.addEventListener('keydown', (e) => {
   const inInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
   if (e.key === 'Escape') {
+    if (modeMoreMenu && !modeMoreMenu.classList.contains('hidden')) return closeModeMoreMenu();
     if (!lightbox.classList.contains('hidden')) return closeLightbox();
     if (!formModal.classList.contains('hidden')) return closeFormModal();
     if (isMobileMenuOpen()) return setMobileMenuOpen(false);
@@ -3525,8 +3596,15 @@ window.addEventListener('keydown', (e) => {
     if (!inInput) closeInspector();
     return;
   }
-  if (inInput) return;
+  if (inInput || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (!formModal.classList.contains('hidden') || !lightbox.classList.contains('hidden')) return;
   if (e.key === '/') { e.preventDefault(); searchInput.focus(); }
+  else if (e.key === '1') setMode('hourglass');
+  else if (e.key === '2') setMode('compass');
+  else if (e.key === '3') setMode('horizontal');
+  else if (e.key === '4') setMode('fan');
+  else if (e.key === '5') setMode('ancestors');
+  else if (e.key === '6') setMode('descendants');
   else if (e.key === 'f' || e.key === 'F') treeCanvas.fitBounds(360);
   else if (e.key === 'c' || e.key === 'C') btnCenter.click();
   else if (e.key === 'h' || e.key === 'H') btnHome.click();
@@ -3560,7 +3638,7 @@ window.addEventListener('hashchange', () => {
   const focusChanged = state.focusId !== prevFocus || state.mode !== prevMode || state.depth !== prevDepth;
   if (focusChanged) {
     closeQuickAdd();
-    rebuildLayout({ recenter: true, fit: false });
+    rebuildLayout({ recenter: true, fit: state.mode === 'fan' ? true : false });
   }
   if (state.selectedId && state.selectedId !== prevSelected) {
     selectPerson(state.selectedId, { pan: !focusChanged });
