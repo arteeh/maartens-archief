@@ -1,0 +1,10 @@
+data/
+AGENTS.md
+.playwright-cli/
+node_modules/
+__pycache__/
+*.pyc
+.env*
+*.log
+*.bak
+.DS_Store

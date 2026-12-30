@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f1ea">
+  <meta name="application-name" content="Maartens Archief">
+  <meta name="apple-mobile-web-app-title" content="Maartens Archief">
+  <title>Maartens Archief — Family Tree</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%232f6f6d%27/%3E%3Ctext x=%2716%27 y=%2722%27 text-anchor=%27middle%27 font-size=%2718%27 fill=%27white%27%3E%E2%9D%96%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="app">
+    <!-- Full-bleed Canvas -->
+    <div id="canvas-wrap">
+      <canvas id="tree-canvas"></canvas>
+      <canvas id="minimap-canvas" title="Click or drag to pan" data-i18n-title="toolbar.minimap_title"></canvas>
+
+      <!-- Geni-style Radial Quick-Add Relative Overlay -->
+      <div id="quick-add-overlay" class="quick-add-overlay hidden" role="dialog" aria-label="Add relative" data-i18n-aria="qa.dialog_label">
+        <div class="qa-ring" aria-hidden="true"></div>
+        <div class="qa-group qa-top">
+          <button type="button" class="qa-btn qa-male" data-rel="father" data-i18n="qa.father">+ Add Father</button>
+          <button type="button" class="qa-btn qa-female" data-rel="mother" data-i18n="qa.mother">+ Add Mother</button>
+        </div>
+        <div class="qa-group qa-left">
+          <button type="button" class="qa-btn qa-male" data-rel="brother" data-i18n="qa.brother">+ Add Brother</button>
+          <button type="button" class="qa-btn qa-female" data-rel="sister" data-i18n="qa.sister">+ Add Sister</button>
+        </div>
+        <div class="qa-group qa-right">
+          <button type="button" class="qa-btn qa-male" data-rel="partner" data-sex="M" data-i18n="qa.partner_m">+ Partner (♂)</button>
+          <button type="button" class="qa-btn qa-female" data-rel="partner" data-sex="F" data-i18n="qa.partner_f">+ Partner (♀)</button>
+        </div>
+        <div class="qa-group qa-bottom">
+          <div class="qa-row">
+            <button type="button" class="qa-btn qa-male" data-rel="son" data-i18n="qa.son">+ Add Son</button>
+            <button type="button" class="qa-btn qa-female" data-rel="daughter" data-i18n="qa.daughter">+ Add Daughter</button>
+          </div>
+          <button type="button" id="qa-cancel" class="qa-cancel" data-i18n="common.cancel">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Floating Top Toolbar -->
+    <header class="topbar" id="topbar">
+      <div class="topbar-group brand-group">
+        <button id="btn-home" class="brand-btn" title="Center on root person (H)" data-i18n-title="toolbar.home_title">
+          <span class="brand-mark">❖</span>
+          <span class="brand-name" data-i18n="app.brand">Maartens Archief</span>
+        </button>
+        <span id="stats-pill" class="stats-pill" data-i18n="app.loading">Loading…</span>
+      </div>
+
+      <div class="search-wrap">
+        <span class="search-icon" aria-hidden="true">⌕</span>
+        <input id="search-input" type="search" placeholder="Search person, maiden name, place, year… (/)" data-i18n-placeholder="toolbar.search_placeholder" autocomplete="off">
+        <button type="button" id="search-clear-btn" class="search-clear-btn hidden" title="Clear search" data-i18n-title="toolbar.search_clear_title" aria-label="Clear search">✕</button>
+        <div id="search-results" class="search-results hidden"></div>
+      </div>
+
+      <button type="button" id="btn-mobile-menu" class="icon-btn mobile-menu-btn" aria-expanded="false" aria-controls="topbar-controls" title="View & controls" data-i18n-title="toolbar.menu_title" data-i18n-aria="toolbar.menu_title">
+        <span class="mobile-menu-icon" aria-hidden="true">☰</span>
+      </button>
+
+      <div id="topbar-controls" class="topbar-controls">
+        <div class="mobile-menu-header">
+          <div class="mobile-menu-title-wrap">
+            <span class="mobile-menu-title" data-i18n="toolbar.menu_heading">View &amp; Controls</span>
+            <span id="mobile-stats-pill" class="mobile-stats-pill"></span>
+          </div>
+          <button type="button" id="btn-mobile-menu-close" class="icon-btn-sm" title="Close" data-i18n-title="common.close">✕</button>
+        </div>
+
+        <div class="topbar-group mode-group">
+          <span class="mobile-section-label" data-i18n="toolbar.view_mode_label">Tree view</span>
+          <div class="segmented" id="mode-switcher" role="tablist">
+            <button class="seg-btn active" data-mode="hourglass" data-i18n="toolbar.mode_hourglass" data-i18n-title="toolbar.mode_hourglass_title" title="Geni-style focus view: ancestors + spouses + siblings + descendants">Focus</button>
+            <button class="seg-btn" data-mode="full" data-i18n="toolbar.mode_full" data-i18n-title="toolbar.mode_full_title" title="Entire family tree laid out by generation">Full Tree</button>
+            <button class="seg-btn" data-mode="ancestors" data-i18n="toolbar.mode_ancestors" data-i18n-title="toolbar.mode_ancestors_title" title="Upward pedigree chart">Ancestors</button>
+            <button class="seg-btn" data-mode="descendants" data-i18n="toolbar.mode_descendants" data-i18n-title="toolbar.mode_descendants_title" title="Downward descendant chart">Descendants</button>
+          </div>
+
+          <label class="depth-control" id="depth-wrap" title="Generations shown" data-i18n-title="toolbar.gen_title">
+            <span class="depth-label-short" data-i18n="toolbar.gen_label">Gen</span>
+            <span class="depth-label-full" data-i18n="toolbar.generations_label">Generations</span>
+            <select id="depth-select">
+              <option value="3">3</option>
+              <option value="5">5</option>
+              <option value="8" selected>8</option>
+              <option value="15" data-i18n="toolbar.gen_all">All</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="topbar-group action-group">
+          <span class="mobile-section-label" data-i18n="toolbar.actions_label">Navigation &amp; display</span>
+          <div class="action-buttons-row">
+            <button id="btn-back" class="icon-btn" title="Previous focus" data-i18n-title="toolbar.back_title" disabled>←</button>
+            <button id="btn-forward" class="icon-btn" title="Next focus" data-i18n-title="toolbar.forward_title" disabled>→</button>
+            <button id="btn-refresh" class="icon-btn" title="Reload from SQLite database" data-i18n-title="toolbar.refresh_title">↻</button>
+            <button id="btn-lang" class="icon-btn lang-btn" title="Switch interface language (English / Nederlands)" data-i18n-title="toolbar.lang_title">EN</button>
+            <button id="btn-theme" class="icon-btn" title="Toggle light/dark theme" data-i18n-title="toolbar.theme_title">◐</button>
+          </div>
+        </div>
+      </div>
+    </header>
+    <div id="mobile-menu-backdrop" class="mobile-menu-backdrop hidden" aria-hidden="true"></div>
+
+    <!-- Focus Breadcrumb Pill -->
+    <div id="focus-bar" class="focus-bar hidden">
+      <span class="focus-label" data-i18n="focus.label">Focus:</span>
+      <strong id="focus-name">—</strong>
+      <span id="visible-count" class="visible-count"></span>
+    </div>
+
+    <!-- Bottom-Left Canvas Controls -->
+    <div class="canvas-controls" id="canvas-controls">
+      <button id="btn-zoom-in" class="ctrl-btn" title="Zoom in (+)" data-i18n-title="toolbar.zoom_in_title">+</button>
+      <span id="zoom-label" class="zoom-label">92%</span>
+      <button id="btn-zoom-out" class="ctrl-btn" title="Zoom out (-)" data-i18n-title="toolbar.zoom_out_title">−</button>
+      <div class="ctrl-sep"></div>
+      <button id="btn-fit" class="ctrl-btn" title="Fit tree in view (F)" data-i18n-title="toolbar.fit_title">⊞</button>
+      <button id="btn-center" class="ctrl-btn" title="Center on focus person (C)" data-i18n-title="toolbar.center_title">◎</button>
+      <button id="btn-minimap" class="ctrl-btn active" title="Toggle minimap (M)" data-i18n-title="toolbar.minimap_btn_title">◫</button>
+    </div>
+
+    <!-- Slide-Over Person Inspector Drawer -->
+    <aside id="inspector" class="inspector hidden" aria-label="Person details">
+      <div class="inspector-top">
+        <div class="inspector-top-head">
+          <span class="inspector-kicker" id="insp-id-badge">Person</span>
+          <button id="insp-close-btn" class="icon-btn-sm insp-close-mobile" title="Close (Esc)" data-i18n-title="inspector.close_title">✕</button>
+        </div>
+        <div class="inspector-top-actions">
+          <button id="insp-focus-btn" class="btn-sm btn-primary" title="Re-center tree on this person" data-i18n-title="inspector.focus_here_title">🎯 <span data-i18n="toolbar.mode_hourglass">Focus</span></button>
+          <button id="insp-add-btn" class="btn-sm" title="Add parent, sibling, partner, or child" data-i18n="inspector.add_relative" data-i18n-title="inspector.add_relative_title">+ Relative</button>
+          <button id="insp-edit-btn" class="btn-sm" title="Edit person details" data-i18n="common.edit" data-i18n-title="inspector.edit_title">Edit</button>
+          <button id="insp-close-btn-desktop" class="icon-btn-sm insp-close-desktop" title="Close (Esc)" data-i18n-title="inspector.close_title">✕</button>
+        </div>
+      </div>
+
+      <div class="inspector-scroll" id="inspector-body">
+        <!-- Dynamically rendered -->
+      </div>
+    </aside>
+
+    <!-- Full-Res Lightbox Modal with Hoverable / Toggleable Face-Tag Boxes -->
+    <div id="lightbox" class="modal-backdrop hidden">
+      <div class="lightbox-card">
+        <button id="lightbox-close" class="lightbox-close" title="Close (Esc)" data-i18n-title="lightbox.close_title">✕</button>
+        <div class="lightbox-media-wrap">
+          <div class="lightbox-stage" id="lightbox-stage">
+            <img id="lightbox-img" alt="">
+            <div class="lightbox-face-overlay" id="lightbox-face-overlay"></div>
+          </div>
+        </div>
+        <div class="lightbox-meta">
+          <div class="lightbox-head-row">
+            <div class="lightbox-title" id="lightbox-title"></div>
+            <span class="lightbox-date-badge hidden" id="lightbox-date-badge"></span>
+          </div>
+          <div class="lightbox-caption" id="lightbox-caption"></div>
+          <div class="lightbox-tags" id="lightbox-tags"></div>
+          <div class="lightbox-links" id="lightbox-links"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Generic Form Modal (Edit Person / Upload Media / Add Evidence / Remarks / Events) -->
+    <div id="form-modal" class="modal-backdrop hidden">
+      <div class="form-card">
+        <div class="form-header">
+          <h3 id="form-modal-title">Edit</h3>
+          <button id="form-modal-close" class="icon-btn-sm">✕</button>
+        </div>
+        <form id="modal-form" class="modal-form"></form>
+      </div>
+    </div>
+
+    <!-- Subtle Live Sync Toast -->
+    <div id="toast" class="toast hidden"></div>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
