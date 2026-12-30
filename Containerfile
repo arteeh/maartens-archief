@@ -4,7 +4,8 @@ RUN apk add --no-cache ffmpeg curl
 
 WORKDIR /app
 
-COPY server.mjs schema.sql ./
+COPY server.mjs auth.mjs privacy.mjs schema.sql ./
+COPY scripts/manage_users.mjs ./scripts/manage_users.mjs
 COPY public ./public
 
 ENV NODE_ENV=production \

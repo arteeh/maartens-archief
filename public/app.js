@@ -7,6 +7,19 @@ import {
   datePickerHtml, hydrateDatePickers, setDatePickerValue, getDatePickerValue, extractExifDate,
 } from './date-picker.js';
 import { openCropEditorModal } from './crop-editor.js';
+import {
+  apiFetch,
+  fetchAuthMe,
+  getAuthState,
+  setAuthState,
+  isAdmin,
+  isAuthenticated,
+  configureAuthCallbacks,
+  openLoginModal,
+  openChangePasswordModal,
+  openPrivacyModal,
+  openAdminModal,
+} from './auth-admin.js';
 
 const state = {
   treeData: null,
@@ -40,7 +53,21 @@ const btnMobileMenu = document.getElementById('btn-mobile-menu');
 const btnMobileMenuClose = document.getElementById('btn-mobile-menu-close');
 const mobileMenuBackdrop = document.getElementById('mobile-menu-backdrop');
 const mobileStatsPill = document.getElementById('mobile-stats-pill');
+const publicBadge = document.getElementById('public-badge');
 const statsPill = document.getElementById('stats-pill');
+const branchJumpWrap = document.getElementById('branch-jump-wrap');
+const branchSelect = document.getElementById('branch-select');
+const btnPrivacyInfo = document.getElementById('btn-privacy-info');
+const btnSignIn = document.getElementById('btn-sign-in');
+const userMenuWrap = document.getElementById('user-menu-wrap');
+const btnUserMenu = document.getElementById('btn-user-menu');
+const userChipName = document.getElementById('user-chip-name');
+const userChipRole = document.getElementById('user-chip-role');
+const userDropdown = document.getElementById('user-dropdown');
+const menuAdminBtn = document.getElementById('menu-admin-btn');
+const menuChangePwBtn = document.getElementById('menu-change-pw-btn');
+const menuLogoutBtn = document.getElementById('menu-logout-btn');
+const focusPrivacyPill = document.getElementById('focus-privacy-pill');
 const searchInput = document.getElementById('search-input');
 const searchClearBtn = document.getElementById('search-clear-btn');
 const searchResults = document.getElementById('search-results');
@@ -116,6 +143,11 @@ function esc(s) {
     .replace(/"/g, '&quot;');
 }
 
+function safeHttpUrl(raw) {
+  const s = String(raw ?? '').trim();
+  return /^https?:\/\/\S+$/i.test(s) ? s : '';
+}
+
 function linkifyText(raw) {
   const escaped = esc(raw || '');
   return escaped.replace(/(https?:\/\/[^\s<]+)/g, (url) => {
@@ -187,6 +219,7 @@ const treeCanvas = new TreeCanvas(canvasEl, minimapEl, {
     setFocus(personId, { pushHistory: true, select: isDesktop, fit: false });
   },
   onQuickAdd(personId, nodeKey) {
+    if (!isAdmin()) return;
     setMobileMenuOpen(false);
     if (state.quickAdd && state.quickAdd.personId === personId && (!nodeKey || state.quickAdd.nodeKey === nodeKey)) {
       closeQuickAdd();
@@ -437,7 +470,7 @@ qaCancelBtn.addEventListener('click', (e) => {
 
 // ---------- Data Loading & Layout ----------
 async function fetchTree({ silent = false, refit = false } = {}) {
-  const res = await fetch('/api/tree');
+  const res = await apiFetch('/api/tree');
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = await res.json();
   state.treeData = data;
@@ -456,6 +489,7 @@ async function fetchTree({ silent = false, refit = false } = {}) {
 
   const st = data.stats;
   updateStatsPill(st);
+  updateBranchDropdown(data.featured_roots || []);
 
   rebuildLayout({ recenter: refit, fit: false });
 
@@ -588,7 +622,7 @@ async function loadPersonDetail(personId) {
   inspectorBody.innerHTML = `<div class="empty-state">${esc(t('app.loading'))}</div>`;
 
   try {
-    const res = await fetch(`/api/person/${personId}`);
+    const res = await apiFetch(`/api/person/${personId}`);
     if (!res.ok) throw new Error('Not found');
     const detail = await res.json();
     if (state.selectedId !== personId) return;
@@ -612,7 +646,7 @@ function renderInspector(detail) {
   const livingTag = p.is_living
     ? `<span class="tag tag-accent">${esc(t('common.living'))}</span>`
     : `<span class="tag">${esc(t('common.deceased'))}</span>`;
-  const geniHref = p.geni_url || (p.geni_id ? `https://www.geni.com/profile/index/${p.geni_id}` : '');
+  const geniHref = safeHttpUrl(p.geni_url || (p.geni_id ? `https://www.geni.com/profile/index/${p.geni_id}` : ''));
   const geniTag = geniHref
     ? `<a class="tag tag-gold tag-link" href="${esc(geniHref)}" target="_blank" rel="noopener noreferrer">Geni ↗</a>`
     : '';
@@ -623,10 +657,13 @@ function renderInspector(detail) {
   if (p.nickname) subParts.push(`"${p.nickname}"`);
   if (p.married_name && p.married_name !== p.surname) subParts.push(`Married surname: ${p.married_name}`);
 
+  const canEdit = isAdmin();
   const hasPhoto = !!p.photo_url;
   const avatarHtml = p.thumb_url
     ? `<img src="${esc(p.thumb_url)}" alt="${esc(p.computed_display_name)}"><span class="hero-avatar-overlay">${esc(t('common.open_original'))}</span>`
-    : `<span>${esc(initials(p))}</span><span class="hero-avatar-overlay">+ ${esc(t('forms.type_photo'))}</span>`;
+    : (canEdit
+      ? `<span>${esc(initials(p))}</span><span class="hero-avatar-overlay">+ ${esc(t('forms.type_photo'))}</span>`
+      : `<span>${esc(initials(p))}</span>`);
 
   let tabContent = '';
   if (state.inspectorTab === 'overview') {
@@ -640,10 +677,10 @@ function renderInspector(detail) {
   inspectorBody.innerHTML = `
     <div class="hero">
       <div class="hero-avatar-wrap">
-        <div class="hero-avatar ${hasPhoto ? '' : 'hero-avatar-empty'}" id="hero-avatar-btn" title="${esc(hasPhoto ? t('inspector.hero_open_original') : t('inspector.hero_add_photo'))}">
+        <div class="hero-avatar ${hasPhoto ? '' : 'hero-avatar-empty'}${!hasPhoto && !canEdit ? ' hero-avatar-readonly' : ''}" id="hero-avatar-btn" title="${esc(hasPhoto ? t('inspector.hero_open_original') : (canEdit ? t('inspector.hero_add_photo') : ''))}">
           ${avatarHtml}
         </div>
-        <button type="button" class="hero-avatar-cam" id="hero-avatar-upload-btn" title="${esc(t('inspector.hero_change_photo'))}">+</button>
+        ${canEdit ? `<button type="button" class="hero-avatar-cam" id="hero-avatar-upload-btn" title="${esc(t('inspector.hero_change_photo'))}">+</button>` : ''}
       </div>
       <div class="hero-info">
         <h2 class="hero-name">${esc(p.computed_display_name)}</h2>
@@ -674,7 +711,7 @@ function renderInspector(detail) {
           source_url: '',
           tagged_persons: [],
         }, detail);
-      } else {
+      } else if (isAdmin()) {
         openUploadMediaModal(detail);
       }
     });
@@ -718,7 +755,7 @@ function renderInspector(detail) {
   for (const btn of inspectorBody.querySelectorAll('[data-set-primary]')) {
     btn.addEventListener('click', async () => {
       const mediaId = Number(btn.dataset.setPrimary);
-      const res = await fetch(`/api/persons/${p.id}/primary-media`, {
+      const res = await apiFetch(`/api/persons/${p.id}/primary-media`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ media_id: mediaId }),
@@ -785,7 +822,7 @@ function renderInspector(detail) {
           evRefs ? `used by ${evRefs} evidence ${evRefs === 1 ? 'record' : 'records'}` : '',
         ].filter(Boolean).join(' and ');
         if (!confirm(`Unlink "${m.title || 'this photo'}" from ${p.computed_display_name}? (${note})`)) return;
-        const res = await fetch(`/api/persons/${p.id}/media/${m.id}`, { method: 'DELETE' });
+        const res = await apiFetch(`/api/persons/${p.id}/media/${m.id}`, { method: 'DELETE' });
         if (res.ok) {
           showToast('Media unlinked from person');
           await fetchTree({ silent: true });
@@ -818,10 +855,29 @@ function renderInspector(detail) {
     btn.addEventListener('click', async () => {
       if (!confirm('Remove this evidence link?')) return;
       const linkId = Number(btn.dataset.delEv);
-      const res = await fetch(`/api/person-evidence/${linkId}`, { method: 'DELETE' });
+      const res = await apiFetch(`/api/person-evidence/${linkId}`, { method: 'DELETE' });
       if (res.ok) {
         showToast('Evidence removed');
         await fetchTree({ silent: true });
+      }
+    });
+  }
+  for (const sel of inspectorBody.querySelectorAll('[data-ev-vis]')) {
+    sel.addEventListener('change', async () => {
+      const evId = Number(sel.dataset.evVis);
+      const raw = sel.value;
+      const isPublic = raw === 'auto' ? null : Number(raw);
+      const res = await apiFetch(`/api/evidence/${evId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_public: isPublic }),
+      });
+      if (res.ok) {
+        showToast(t('admin.settings_saved_toast'));
+        await fetchTree({ silent: true });
+      } else {
+        const d = await res.json().catch(() => ({}));
+        showToast(d.error || 'Failed to update visibility');
       }
     });
   }
@@ -844,7 +900,7 @@ function renderInspector(detail) {
       if (!r) return;
       const label = r.title ? `"${r.title}"` : 'this remark';
       if (!confirm(`Delete ${label}?`)) return;
-      const res = await fetch(`/api/remarks/${r.id}`, { method: 'DELETE' });
+      const res = await apiFetch(`/api/remarks/${r.id}`, { method: 'DELETE' });
       if (res.ok) {
         showToast('Remark deleted');
         await fetchTree({ silent: true });
@@ -922,7 +978,7 @@ function renderOverviewTab({ person: p, alt_names, events, parents, siblings, sp
           <div class="fact-val">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:4px">
               <span>${esc(f.val)}</span>
-              ${f.eventId ? `<span class="fact-row-actions"><button type="button" class="fact-edit-btn" data-edit-event="${f.eventId}" title="${esc(t('common.edit'))}">✎</button></span>` : ''}
+              ${(f.eventId && isAdmin()) ? `<span class="fact-row-actions"><button type="button" class="fact-edit-btn" data-edit-event="${f.eventId}" title="${esc(t('common.edit'))}">✎</button></span>` : ''}
             </div>
             ${f.place ? `<div class="fact-place">${esc(f.place)}</div>` : ''}
           </div>
@@ -943,7 +999,7 @@ function renderOverviewTab({ person: p, alt_names, events, parents, siblings, sp
         <div class="rel-group">
           <div class="rel-group-head">
             <div class="rel-group-label">${esc(relLabel)}</div>
-            <button type="button" class="rel-edit-btn" data-edit-parent-link="${pf.family_id}" title="${esc(t('inspector.edit_parent_link'))}" aria-label="${esc(t('inspector.edit_parent_link'))}">✎</button>
+            ${isAdmin() ? `<button type="button" class="rel-edit-btn" data-edit-parent-link="${pf.family_id}" title="${esc(t('inspector.edit_parent_link'))}" aria-label="${esc(t('inspector.edit_parent_link'))}">✎</button>` : ''}
           </div>
           <div class="rel-list">${items}</div>
         </div>
@@ -964,7 +1020,7 @@ function renderOverviewTab({ person: p, alt_names, events, parents, siblings, sp
         <div class="rel-group">
           <div class="rel-group-head">
             <div class="rel-group-label">${esc(title)}${mInfo ? ` — ${esc(mInfo)}` : ''}</div>
-            <button type="button" class="rel-edit-btn" data-edit-family="${sp.family_id}" title="${esc(t('inspector.edit_relationship'))}" aria-label="${esc(t('inspector.edit_relationship'))}">✎</button>
+            ${isAdmin() ? `<button type="button" class="rel-edit-btn" data-edit-family="${sp.family_id}" title="${esc(t('inspector.edit_relationship'))}" aria-label="${esc(t('inspector.edit_relationship'))}">✎</button>` : ''}
           </div>
           <div class="rel-list">
             ${sp.partner ? relChipHtml(sp.partner, partnerRole) : ''}
@@ -993,12 +1049,14 @@ function renderOverviewTab({ person: p, alt_names, events, parents, siblings, sp
 
   const personEvidenceIds = new Set(evidence.map(ev => ev.id));
 
+  const canEdit = isAdmin();
   const renderRemarksSection = (compact = false) => {
+    if ((compact || !remarks.length) && !canEdit) return '';
     const countLabel = remarks.length ? ` (${remarks.length})` : '';
     const head = `
       <div class="section-head">
         <h3 class="section-title">${esc(t('inspector.remarks_heading'))}${countLabel}</h3>
-        <button type="button" id="btn-add-remark" class="btn-xs btn-primary-soft">${esc(t('inspector.add_remark'))}</button>
+        ${canEdit ? `<button type="button" id="btn-add-remark" class="btn-xs btn-primary-soft">${esc(t('inspector.add_remark'))}</button>` : ''}
       </div>
     `;
     if (compact || !remarks.length) {
@@ -1012,22 +1070,27 @@ function renderOverviewTab({ person: p, alt_names, events, parents, siblings, sp
     const cards = remarks.map(r => {
       const cat = ['story', 'remark', 'bio', 'source_note'].includes(r.category) ? r.category : 'story';
       const catLabel = remarkCategoryLabel(cat);
+      const privBadge = (canEdit && r.is_public === false)
+        ? `<span class="vis-badge vis-private">${esc(t('privacy.badge_private'))}</span>`
+        : '';
       const topHtml = r.title
-        ? `<div class="remark-top"><div class="remark-title">${esc(r.title)}</div><span class="remark-cat cat-${esc(cat)}">${esc(catLabel)}</span></div>`
-        : `<div class="remark-top"><span class="remark-cat cat-${esc(cat)}">${esc(catLabel)}</span></div>`;
+        ? `<div class="remark-top"><div class="remark-title">${esc(r.title)}</div><span class="remark-cat cat-${esc(cat)}">${esc(catLabel)}</span>${privBadge}</div>`
+        : `<div class="remark-top"><span class="remark-cat cat-${esc(cat)}">${esc(catLabel)}</span>${privBadge}</div>`;
 
       const sourceParts = [];
-      if (r.source_url) {
-        const lbl = r.source_label || formatUrlHost(r.source_url);
-        sourceParts.push(`<a class="remark-source-link" href="${esc(r.source_url)}" target="_blank" rel="noopener noreferrer" title="${esc(r.source_url)}">↗ ${esc(lbl)}</a>`);
+      const safeSrcUrl = safeHttpUrl(r.source_url);
+      if (safeSrcUrl) {
+        const lbl = r.source_label || formatUrlHost(safeSrcUrl);
+        sourceParts.push(`<a class="remark-source-link" href="${esc(safeSrcUrl)}" target="_blank" rel="noopener noreferrer" title="${esc(safeSrcUrl)}">↗ ${esc(lbl)}</a>`);
       } else if (r.source_label) {
         sourceParts.push(`<span class="remark-source-text">${esc(r.source_label)}</span>`);
       }
       if (r.evidence_id && r.evidence_title) {
+        const safeEvUrl = safeHttpUrl(r.evidence_url);
         if (personEvidenceIds.has(r.evidence_id)) {
           sourceParts.push(`<button type="button" class="remark-ev-pill" data-jump-evidence="${r.evidence_id}" title="${esc(t('inspector.jump_to_evidence', { title: r.evidence_title }))}">§ ${esc(r.evidence_title)}</button>`);
-        } else if (r.evidence_url) {
-          sourceParts.push(`<a class="remark-ev-pill" href="${esc(r.evidence_url)}" target="_blank" rel="noopener noreferrer" title="${esc(r.evidence_title)}">§ ${esc(r.evidence_title)} ↗</a>`);
+        } else if (safeEvUrl) {
+          sourceParts.push(`<a class="remark-ev-pill" href="${esc(safeEvUrl)}" target="_blank" rel="noopener noreferrer" title="${esc(r.evidence_title)}">§ ${esc(r.evidence_title)} ↗</a>`);
         } else {
           sourceParts.push(`<span class="remark-ev-pill remark-ev-pill-static" title="${esc(r.evidence_title)}">§ ${esc(r.evidence_title)}</span>`);
         }
@@ -1039,10 +1102,12 @@ function renderOverviewTab({ person: p, alt_names, events, parents, siblings, sp
           <div class="remark-body">${linkifyText(r.body)}</div>
           <div class="remark-footer">
             <div class="remark-sources">${sourceParts.join('')}</div>
-            <div class="remark-actions">
-              <button type="button" class="btn-xs" data-edit-remark="${r.id}">${esc(t('common.edit'))}</button>
-              <button type="button" class="btn-xs btn-danger" data-del-remark="${r.id}">${esc(t('common.delete'))}</button>
-            </div>
+            ${canEdit ? `
+              <div class="remark-actions">
+                <button type="button" class="btn-xs" data-edit-remark="${r.id}">${esc(t('common.edit'))}</button>
+                <button type="button" class="btn-xs btn-danger" data-del-remark="${r.id}">${esc(t('common.delete'))}</button>
+              </div>
+            ` : ''}
           </div>
         </div>
       `;
@@ -1059,7 +1124,7 @@ function renderOverviewTab({ person: p, alt_names, events, parents, siblings, sp
     <div class="section">
       <div class="section-head">
         <h3 class="section-title">${esc(t('inspector.life_facts'))}</h3>
-        <button type="button" id="btn-add-event" class="btn-xs btn-primary-soft">${esc(t('inspector.add_event'))}</button>
+        ${canEdit ? `<button type="button" id="btn-add-event" class="btn-xs btn-primary-soft">${esc(t('inspector.add_event'))}</button>` : ''}
       </div>
       ${factsHtml}
     </div>
@@ -1079,10 +1144,11 @@ function renderOverviewTab({ person: p, alt_names, events, parents, siblings, sp
 }
 
 function renderMediaTab({ media }) {
+  const canEdit = isAdmin();
   const header = `
     <div class="section-head">
       <h3 class="section-title">${esc(t('inspector.media_heading'))}</h3>
-      <button id="btn-upload-media" class="btn-sm btn-primary">${esc(t('inspector.upload_media'))}</button>
+      ${canEdit ? `<button id="btn-upload-media" class="btn-sm btn-primary">${esc(t('inspector.upload_media'))}</button>` : ''}
     </div>
   `;
   if (!media.length) {
@@ -1098,6 +1164,11 @@ function renderMediaTab({ media }) {
     const formattedDate = formatDate(m.date_taken);
     const subParts = [m.place, m.caption || m.link_caption].filter(Boolean);
     const subLine = subParts.join(' · ') || (m.role && m.role !== 'photo' ? m.role : '');
+    const visBadge = canEdit && m.is_public === 0
+      ? `<span class="vis-badge vis-private">${esc(t('privacy.badge_private'))}</span>`
+      : (canEdit && m.is_public === 1
+        ? `<span class="vis-badge vis-public">${esc(t('privacy.badge_forced_public'))}</span>`
+        : '');
     return `
       <div class="media-card">
         <button class="media-thumb-btn" data-open-media="${m.id}" title="${esc(t('common.open_original'))}">
@@ -1107,15 +1178,17 @@ function renderMediaTab({ media }) {
           ${hasCrop ? `<span class="media-crop-pill" title="${esc(t('inspector.cropped_badge'))}">✂</span>` : ''}
         </button>
         <div class="media-card-body">
-          <div class="media-card-title" title="${esc(m.title || m.file_path)}">${esc(m.title || m.caption || m.role || t('forms.type_photo'))}</div>
+          <div class="media-card-title" title="${esc(m.title || m.file_path)}">${esc(m.title || m.caption || m.role || t('forms.type_photo'))} ${visBadge}</div>
           ${formattedDate ? `<div class="media-date-badge" title="${esc(m.date_taken)}">📅 ${esc(formattedDate)}</div>` : ''}
           ${subLine ? `<div class="media-card-sub" title="${esc(subLine)}">${esc(subLine)}</div>` : ''}
-          <div class="media-card-actions">
-            ${(!m.is_primary && isImg) ? `<button class="btn-xs btn-primary-soft" data-set-primary="${m.id}">★ ${esc(t('inspector.set_main'))}</button>` : ''}
-            ${isImg ? `<button class="btn-xs" data-crop-media="${m.id}">✂ ${esc(t('inspector.crop_face'))}</button>` : ''}
-            <button class="btn-xs" data-edit-media="${m.id}">${esc(t('inspector.edit_media'))}</button>
-            <button class="btn-xs btn-danger" data-unlink-media="${m.id}" title="${esc(t('inspector.remove_media'))}">${esc(t('inspector.remove_media'))}</button>
-          </div>
+          ${canEdit ? `
+            <div class="media-card-actions">
+              ${(!m.is_primary && isImg) ? `<button class="btn-xs btn-primary-soft" data-set-primary="${m.id}">★ ${esc(t('inspector.set_main'))}</button>` : ''}
+              ${isImg ? `<button class="btn-xs" data-crop-media="${m.id}">✂ ${esc(t('inspector.crop_face'))}</button>` : ''}
+              <button class="btn-xs" data-edit-media="${m.id}">${esc(t('inspector.edit_media'))}</button>
+              <button class="btn-xs btn-danger" data-unlink-media="${m.id}" title="${esc(t('inspector.remove_media'))}">${esc(t('inspector.remove_media'))}</button>
+            </div>
+          ` : ''}
         </div>
       </div>
     `;
@@ -1125,10 +1198,11 @@ function renderMediaTab({ media }) {
 }
 
 function renderEvidenceTab({ evidence }) {
+  const canEdit = isAdmin();
   const header = `
     <div class="section-head">
       <h3 class="section-title">${esc(t('inspector.evidence_heading'))}</h3>
-      <button id="btn-add-evidence" class="btn-sm btn-primary">${esc(t('inspector.add_evidence'))}</button>
+      ${canEdit ? `<button id="btn-add-evidence" class="btn-sm btn-primary">${esc(t('inspector.add_evidence'))}</button>` : ''}
     </div>
   `;
   if (!evidence.length) {
@@ -1137,6 +1211,8 @@ function renderEvidenceTab({ evidence }) {
   const cards = evidence.map(ev => {
     const meta = [ev.repository, ev.citation, formatDate(ev.event_date)].filter(Boolean).join(' · ');
     const isImg = (ev.media_mime_type || '').startsWith('image/');
+    const safeUrl = safeHttpUrl(ev.url);
+    const visVal = ev.is_public === 0 ? '0' : (ev.is_public === 1 ? '1' : 'auto');
     return `
       <div class="evidence-card" data-ev-card="${ev.id}">
         <div class="ev-top">
@@ -1150,8 +1226,15 @@ function renderEvidenceTab({ evidence }) {
         <div class="ev-attachments">
           ${ev.media_url && isImg ? `<img class="ev-thumb" src="${esc(ev.media_thumb_url || ev.media_url)}" data-open-ev-media="${ev.link_id}" title="View attached scan">` : ''}
           ${ev.media_url && !isImg ? `<a class="ev-link" href="${esc(ev.media_url)}" target="_blank" rel="noopener">📄 Open local copy ↗</a>` : ''}
-          ${ev.url ? `<a class="ev-link" href="${esc(ev.url)}" target="_blank" rel="noopener noreferrer">Source link ↗</a>` : ''}
-          <button class="btn-xs btn-danger" style="margin-left:auto" data-del-ev="${ev.link_id}">Remove</button>
+          ${safeUrl ? `<a class="ev-link" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">Source link ↗</a>` : ''}
+          ${canEdit ? `
+            <select class="ev-vis-select" data-ev-vis="${ev.id}" title="${esc(t('privacy.vis_label'))}">
+              <option value="auto" ${visVal === 'auto' ? 'selected' : ''}>${esc(t('privacy.vis_auto'))}</option>
+              <option value="1" ${visVal === '1' ? 'selected' : ''}>${esc(t('privacy.vis_public'))}</option>
+              <option value="0" ${visVal === '0' ? 'selected' : ''}>${esc(t('privacy.vis_private'))}</option>
+            </select>
+            <button class="btn-xs btn-danger" data-del-ev="${ev.link_id}">${esc(t('common.remove'))}</button>
+          ` : ''}
         </div>
       </div>
     `;
@@ -1233,8 +1316,10 @@ function openLightbox(m, personDetail = null) {
   }
 
   const isImg = !m.mime_type || m.mime_type.startsWith('image/');
-  const canSetPrimary = Boolean(personDetail && m.id && isImg && !m.is_primary);
-  const canEdit = Boolean(m.id);
+  const adminRole = isAdmin();
+  const canSetPrimary = Boolean(adminRole && personDetail && m.id && isImg && !m.is_primary);
+  const canEdit = Boolean(adminRole && m.id);
+  const safeSrc = safeHttpUrl(m.source_url);
 
   lightboxLinks.innerHTML = `
     <div class="lightbox-actions">
@@ -1244,7 +1329,7 @@ function openLightbox(m, personDetail = null) {
       ${(personDetail && m.is_primary) ? `<span class="tag tag-gold">★ ${esc(t('lightbox.is_primary'))}</span>` : ''}
       ${canEdit ? `<button type="button" class="btn-sm" id="lb-edit-media">${esc(t('lightbox.edit_photo'))}</button>` : ''}
       <a class="ev-link" href="${esc(m.url)}" target="_blank" rel="noopener">${esc(t('lightbox.open_original'))} ↗</a>
-      ${m.source_url ? `<a class="ev-link" href="${esc(m.source_url)}" target="_blank" rel="noopener noreferrer">${esc(t('lightbox.view_source'))} ↗</a>` : ''}
+      ${safeSrc ? `<a class="ev-link" href="${esc(safeSrc)}" target="_blank" rel="noopener noreferrer">${esc(t('lightbox.view_source'))} ↗</a>` : ''}
     </div>
   `;
 
@@ -1281,7 +1366,7 @@ function openLightbox(m, personDetail = null) {
   if (setPrimBtn && personDetail) {
     setPrimBtn.addEventListener('click', async () => {
       setPrimBtn.disabled = true;
-      const res = await fetch(`/api/persons/${personDetail.person.id}/primary-media`, {
+      const res = await apiFetch(`/api/persons/${personDetail.person.id}/primary-media`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ media_id: m.id }),
@@ -1831,7 +1916,7 @@ function openAddRelativeModal(anchorId, relation, presetSex = null) {
     submitBtn.textContent = 'Saving…';
 
     try {
-      const res = await fetch(`/api/persons/${anchorId}/relatives`, {
+      const res = await apiFetch(`/api/persons/${anchorId}/relatives`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -1848,7 +1933,7 @@ function openAddRelativeModal(anchorId, relation, presetSex = null) {
       const photoFile = mode === 'create' ? photoInput.files?.[0] : null;
       if (newId && photoFile) {
         const b64 = await fileToBase64(photoFile);
-        await fetch(`/api/persons/${newId}/media`, {
+        await apiFetch(`/api/persons/${newId}/media`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1947,7 +2032,7 @@ function openEditPersonModal(detail) {
       `This removes their profile, family links, events, and evidence links. This cannot be undone.`
     );
     if (!ok) return;
-    const res = await fetch(`/api/persons/${p.id}`, { method: 'DELETE' });
+    const res = await apiFetch(`/api/persons/${p.id}`, { method: 'DELETE' });
     if (res.ok) {
       closeFormModal();
       closeQuickAdd();
@@ -1966,7 +2051,7 @@ function openEditPersonModal(detail) {
     const fd = new FormData(modalForm);
     const payload = Object.fromEntries(fd.entries());
     payload.is_living = payload.is_living === '1';
-    const res = await fetch(`/api/persons/${p.id}`, {
+    const res = await apiFetch(`/api/persons/${p.id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -2081,7 +2166,7 @@ function openUploadMediaModal(detail) {
     try {
       const b64 = await fileToBase64(file);
       const fd = new FormData(modalForm);
-      const res = await fetch(`/api/persons/${p.id}/media`, {
+      const res = await apiFetch(`/api/persons/${p.id}/media`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -2136,7 +2221,7 @@ function openRemoveMediaChoiceModal(person, m) {
   `;
   document.getElementById('fm-cancel').onclick = closeFormModal;
   document.getElementById('rm-unlink-only').onclick = async () => {
-    const res = await fetch(`/api/persons/${person.id}/media/${m.id}`, { method: 'DELETE' });
+    const res = await apiFetch(`/api/persons/${person.id}/media/${m.id}`, { method: 'DELETE' });
     if (res.ok) {
       closeFormModal();
       showToast('Media unlinked');
@@ -2144,7 +2229,7 @@ function openRemoveMediaChoiceModal(person, m) {
     }
   };
   document.getElementById('rm-delete-perm').onclick = async () => {
-    const res = await fetch(`/api/media/${m.id}`, { method: 'DELETE' });
+    const res = await apiFetch(`/api/media/${m.id}`, { method: 'DELETE' });
     if (res.ok) {
       closeFormModal();
       showToast('Photo deleted permanently');
@@ -2219,6 +2304,15 @@ function openEditMediaModal(mediaItem, personDetail) {
       <input name="source_url" type="url" value="${esc(mediaItem.source_url || '')}" placeholder="https://…">
     </div>
 
+    <div class="field">
+      <label>${esc(t('privacy.vis_label'))}</label>
+      <select name="is_public">
+        <option value="auto" ${mediaItem.is_public === null || mediaItem.is_public === undefined ? 'selected' : ''}>${esc(t('privacy.vis_auto'))}</option>
+        <option value="1" ${mediaItem.is_public === 1 ? 'selected' : ''}>${esc(t('privacy.vis_public'))}</option>
+        <option value="0" ${mediaItem.is_public === 0 ? 'selected' : ''}>${esc(t('privacy.vis_private'))}</option>
+      </select>
+    </div>
+
     ${(p && isImg) ? `
       <label class="check-row">
         <input type="checkbox" name="is_primary" id="em-primary-check" ${mediaItem.is_primary ? 'checked' : ''}>
@@ -2269,7 +2363,7 @@ function openEditMediaModal(mediaItem, personDetail) {
     for (const btn of tagPills.querySelectorAll('[data-untag-id]')) {
       btn.addEventListener('click', async () => {
         const pid = Number(btn.dataset.untagId);
-        const res = await fetch(`/api/media/${mediaItem.id}/tags/${pid}`, { method: 'DELETE' });
+        const res = await apiFetch(`/api/media/${mediaItem.id}/tags/${pid}`, { method: 'DELETE' });
         if (res.ok) {
           const data = await res.json();
           currentTags = data.media?.tagged_persons || currentTags.filter(t => t.id !== pid);
@@ -2305,7 +2399,7 @@ function openEditMediaModal(mediaItem, personDetail) {
     for (const row of tagResults.querySelectorAll('[data-add-tag]')) {
       row.addEventListener('click', async () => {
         const pid = Number(row.dataset.addTag);
-        const res = await fetch(`/api/media/${mediaItem.id}/tags`, {
+        const res = await apiFetch(`/api/media/${mediaItem.id}/tags`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ person_id: pid, role: 'photo', is_primary: false }),
@@ -2327,7 +2421,7 @@ function openEditMediaModal(mediaItem, personDetail) {
   renderTagPills();
 
   // Fetch freshest media metadata (useful if opened from evidence lightbox where tags weren't preloaded)
-  fetch(`/api/media/${mediaItem.id}`).then(r => r.ok ? r.json() : null).then(fresh => {
+  apiFetch(`/api/media/${mediaItem.id}`).then(r => r.ok ? r.json() : null).then(fresh => {
     if (fresh && Array.isArray(fresh.tagged_persons) && !formModal.classList.contains('hidden')) {
       currentTags = fresh.tagged_persons;
       mediaItem.evidence_count = fresh.evidence_count;
@@ -2349,7 +2443,7 @@ function openEditMediaModal(mediaItem, personDetail) {
       `Currently referenced by ${details}. This deletes the database record and removes the file & thumbnail from disk permanently.`
     );
     if (!ok) return;
-    const res = await fetch(`/api/media/${mediaItem.id}`, { method: 'DELETE' });
+    const res = await apiFetch(`/api/media/${mediaItem.id}`, { method: 'DELETE' });
     if (res.ok) {
       closeFormModal();
       showToast('Photo deleted permanently');
@@ -2367,12 +2461,14 @@ function openEditMediaModal(mediaItem, personDetail) {
     submitBtn.textContent = 'Saving…';
 
     const fd = new FormData(modalForm);
+    const rawPub = String(fd.get('is_public') || 'auto');
     const payload = {
       title: String(fd.get('title') || '').trim(),
       caption: String(fd.get('caption') || '').trim(),
       date_taken: String(fd.get('date_taken') || '').trim(),
       place: String(fd.get('place') || '').trim(),
       source_url: String(fd.get('source_url') || '').trim(),
+      is_public: rawPub === 'auto' ? null : Number(rawPub),
     };
     if (p) {
       payload.person_id = p.id;
@@ -2382,7 +2478,7 @@ function openEditMediaModal(mediaItem, personDetail) {
     }
 
     try {
-      const res = await fetch(`/api/media/${mediaItem.id}`, {
+      const res = await apiFetch(`/api/media/${mediaItem.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -2470,6 +2566,11 @@ function openRemarkModal(detail, existing = null) {
       </div>
     </div>
 
+    <label class="check-row">
+      <input type="checkbox" name="is_public" id="rm-public-check" ${(existing ? existing.is_public !== false : true) ? 'checked' : ''}>
+      ${esc(t('privacy.remark_public_label'))}
+    </label>
+
     ${isEdit ? `
       <div class="form-footer-split">
         <button type="button" class="btn-sm btn-danger-outline" id="rm-delete-btn">Delete</button>
@@ -2505,7 +2606,7 @@ function openRemarkModal(detail, existing = null) {
       if (!confirm(`Delete ${label}?`)) return;
       delBtn.disabled = true;
       try {
-        const res = await fetch(`/api/remarks/${existing.id}`, { method: 'DELETE' });
+        const res = await apiFetch(`/api/remarks/${existing.id}`, { method: 'DELETE' });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
         closeFormModal();
@@ -2534,6 +2635,7 @@ function openRemarkModal(detail, existing = null) {
       return;
     }
     const evRaw = String(fd.get('evidence_id') || '').trim();
+    const rmPubCheck = document.getElementById('rm-public-check');
     const payload = {
       title: String(fd.get('title') || '').trim(),
       category: String(fd.get('category') || 'story'),
@@ -2541,6 +2643,7 @@ function openRemarkModal(detail, existing = null) {
       evidence_id: evRaw ? Number(evRaw) : null,
       source_label: String(fd.get('source_label') || '').trim(),
       source_url: sourceUrl,
+      is_public: rmPubCheck ? rmPubCheck.checked : true,
     };
 
     submitBtn.disabled = true;
@@ -2549,7 +2652,7 @@ function openRemarkModal(detail, existing = null) {
     try {
       const url = isEdit ? `/api/remarks/${existing.id}` : `/api/persons/${p.id}/remarks`;
       const method = isEdit ? 'PATCH' : 'POST';
-      const res = await fetch(url, {
+      const res = await apiFetch(url, {
         method,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -2609,7 +2712,7 @@ function formatSpouseHeaderInfo(sp) {
 async function openEditFamilyModal(familyId, anchorPersonId = null) {
   let fam = null;
   try {
-    const res = await fetch(`/api/families/${familyId}`);
+    const res = await apiFetch(`/api/families/${familyId}`);
     if (!res.ok) throw new Error('Family not found');
     fam = await res.json();
   } catch (err) {
@@ -2748,7 +2851,7 @@ async function openEditFamilyModal(familyId, anchorPersonId = null) {
         const rel = sel.value;
         sel.disabled = true;
         try {
-          const res = await fetch(`/api/families/${fam.id}/children/${cid}`, {
+          const res = await apiFetch(`/api/families/${fam.id}/children/${cid}`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ relationship: rel }),
@@ -2777,7 +2880,7 @@ async function openEditFamilyModal(familyId, anchorPersonId = null) {
         if (!confirm(t('forms.confirm_unlink_child', { name: ch.display_name }))) return;
         btn.disabled = true;
         try {
-          const res = await fetch(`/api/families/${fam.id}/children/${cid}`, { method: 'DELETE' });
+          const res = await apiFetch(`/api/families/${fam.id}/children/${cid}`, { method: 'DELETE' });
           const j = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(j.error || t('toast.rel_save_failed'));
           currentChildren = currentChildren.filter(x => x.id !== cid);
@@ -2848,7 +2951,7 @@ async function openEditFamilyModal(familyId, anchorPersonId = null) {
     for (const btn of removePanel.querySelectorAll('[data-safe-unlink-partner]')) {
       btn.onclick = async () => {
         const pid = Number(btn.dataset.safeUnlinkPartner);
-        const res = await fetch(`/api/families/${fam.id}?unlink_partner=${pid}`, { method: 'DELETE' });
+        const res = await apiFetch(`/api/families/${fam.id}?unlink_partner=${pid}`, { method: 'DELETE' });
         const j = await res.json().catch(() => ({}));
         if (!res.ok) {
           showErr(j.error || t('toast.rel_save_failed'));
@@ -2861,7 +2964,7 @@ async function openEditFamilyModal(familyId, anchorPersonId = null) {
     }
     document.getElementById('fm-force-delete-family').onclick = async () => {
       if (!confirm(t('forms.confirm_force_delete_rel', { count: currentChildren.length }))) return;
-      const res = await fetch(`/api/families/${fam.id}?force=1`, { method: 'DELETE' });
+      const res = await apiFetch(`/api/families/${fam.id}?force=1`, { method: 'DELETE' });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) {
         showErr(j.error || t('toast.rel_save_failed'));
@@ -2877,7 +2980,7 @@ async function openEditFamilyModal(familyId, anchorPersonId = null) {
     errEl.classList.add('hidden');
     if (currentChildren.length === 0) {
       if (!confirm(t('forms.confirm_remove_rel_empty'))) return;
-      const res = await fetch(`/api/families/${fam.id}`, { method: 'DELETE' });
+      const res = await apiFetch(`/api/families/${fam.id}`, { method: 'DELETE' });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) {
         showErr(j.error || t('toast.rel_save_failed'));
@@ -2909,7 +3012,7 @@ async function openEditFamilyModal(familyId, anchorPersonId = null) {
     const submitBtn = document.getElementById('fm-submit');
     submitBtn.disabled = true;
     try {
-      const res = await fetch(`/api/families/${fam.id}`, {
+      const res = await apiFetch(`/api/families/${fam.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -2983,7 +3086,7 @@ function openEditParentLinkModal(detail, parentFam) {
 
   document.getElementById('fm-unlink-parents').onclick = async () => {
     if (!confirm(t('forms.confirm_unlink_parents', { name: childName, parents: parentsLabel }))) return;
-    const res = await fetch(`/api/families/${parentFam.family_id}/children/${p.id}`, { method: 'DELETE' });
+    const res = await apiFetch(`/api/families/${parentFam.family_id}/children/${p.id}`, { method: 'DELETE' });
     const j = await res.json().catch(() => ({}));
     if (!res.ok) {
       showErr(j.error || t('toast.rel_save_failed'));
@@ -3002,7 +3105,7 @@ function openEditParentLinkModal(detail, parentFam) {
     const submitBtn = document.getElementById('fm-submit');
     submitBtn.disabled = true;
     try {
-      const res = await fetch(`/api/families/${parentFam.family_id}/children/${p.id}`, {
+      const res = await apiFetch(`/api/families/${parentFam.family_id}/children/${p.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ relationship }),
@@ -3064,7 +3167,7 @@ function openEventModal(detail, existing = null) {
   if (delBtn && existing) {
     delBtn.onclick = async () => {
       if (!confirm(t('forms.confirm_delete_event'))) return;
-      const res = await fetch(`/api/events/${existing.id}`, { method: 'DELETE' });
+      const res = await apiFetch(`/api/events/${existing.id}`, { method: 'DELETE' });
       if (res.ok) {
         closeFormModal();
         showToast(t('toast.event_deleted'));
@@ -3082,7 +3185,7 @@ function openEventModal(detail, existing = null) {
       value: String(fd.get('value') || '').trim(),
       notes: String(fd.get('notes') || '').trim(),
     };
-    const res = await fetch(isEdit ? `/api/events/${existing.id}` : `/api/persons/${p.id}/events`, {
+    const res = await apiFetch(isEdit ? `/api/events/${existing.id}` : `/api/persons/${p.id}/events`, {
       method: isEdit ? 'PATCH' : 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -3164,7 +3267,7 @@ function openAddEvidenceModal(personId) {
       payload.file_base64 = await fileToBase64(file);
       payload.filename = file.name;
     }
-    const res = await fetch(`/api/persons/${personId}/evidence`, {
+    const res = await apiFetch(`/api/persons/${personId}/evidence`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -3371,6 +3474,8 @@ if (btnLang) {
       }
       treeCanvas.requestRender();
     }
+    updateAuthUI();
+    updateBranchDropdown(state.treeData?.featured_roots || []);
     if (state.selectedDetail) renderInspector(state.selectedDetail);
     if (state.lightboxMedia && !lightbox.classList.contains('hidden')) {
       openLightbox(state.lightboxMedia, state.lightboxPersonDetail);
@@ -3401,10 +3506,10 @@ inspFocusBtn.addEventListener('click', () => {
   setFocus(pid, { pushHistory: true, select: isDesktop, fit: false });
 });
 inspAddBtn.addEventListener('click', () => {
-  if (state.selectedId) openQuickAdd(state.selectedId);
+  if (isAdmin() && state.selectedId) openQuickAdd(state.selectedId);
 });
 inspEditBtn.addEventListener('click', () => {
-  if (state.selectedDetail) openEditPersonModal(state.selectedDetail);
+  if (isAdmin() && state.selectedDetail) openEditPersonModal(state.selectedDetail);
 });
 inspCloseBtn.addEventListener('click', closeInspector);
 if (inspCloseBtnDesktop) inspCloseBtnDesktop.addEventListener('click', closeInspector);
@@ -3434,7 +3539,7 @@ window.addEventListener('keydown', (e) => {
 setInterval(async () => {
   if (document.hidden || !state.version) return;
   try {
-    const res = await fetch('/api/version');
+    const res = await apiFetch('/api/version');
     if (!res.ok) return;
     const data = await res.json();
     if (data.version && data.version !== state.version) {
@@ -3464,12 +3569,192 @@ window.addEventListener('hashchange', () => {
   }
 });
 
-// Boot (load i18n catalogs before first render)
+// ---------- Auth, RBAC & Public Branch Navigation UI ----------
+function closeUserDropdown() {
+  if (userDropdown) userDropdown.classList.add('hidden');
+  if (btnUserMenu) btnUserMenu.setAttribute('aria-expanded', 'false');
+}
+
+function updateBranchDropdown(featuredRoots) {
+  if (!branchJumpWrap || !branchSelect) return;
+  const auth = getAuthState();
+  if (auth.role !== 'public' || !Array.isArray(featuredRoots) || featuredRoots.length === 0) {
+    branchJumpWrap.classList.add('hidden');
+    return;
+  }
+  branchJumpWrap.classList.remove('hidden');
+  const placeholder = `<option value="">${esc(t('toolbar.branch_placeholder'))}</option>`;
+  const opts = featuredRoots.map(r => {
+    const yrs = (r.birth_year || r.death_year) ? ` (${r.birth_year || '?'}–${r.death_year || '?'})` : '';
+    const sel = r.id === state.focusId ? ' selected' : '';
+    return `<option value="${r.id}"${sel}>${esc(r.display_name)}${esc(yrs)}</option>`;
+  }).join('');
+  branchSelect.innerHTML = placeholder + opts;
+}
+
+function updateAuthUI() {
+  const { role, user } = getAuthState();
+  const authed = isAuthenticated();
+  const admin = isAdmin();
+
+  document.body.dataset.role = role;
+  treeCanvas.setAllowEdit(admin);
+
+  if (publicBadge) publicBadge.classList.toggle('hidden', authed);
+  if (focusPrivacyPill) focusPrivacyPill.classList.toggle('hidden', authed);
+  if (btnPrivacyInfo) btnPrivacyInfo.classList.toggle('hidden', authed);
+  if (btnSignIn) btnSignIn.classList.toggle('hidden', authed);
+  if (userMenuWrap) userMenuWrap.classList.toggle('hidden', !authed);
+  if (menuAdminBtn) menuAdminBtn.classList.toggle('hidden', !admin);
+  if (inspAddBtn) inspAddBtn.classList.toggle('hidden', !admin);
+  if (inspEditBtn) inspEditBtn.classList.toggle('hidden', !admin);
+
+  if (authed && user) {
+    if (userChipName) userChipName.textContent = user.display_name || user.username;
+    if (userChipRole) {
+      userChipRole.textContent = admin ? t('auth.role_admin') : t('auth.role_reader');
+      userChipRole.className = `user-chip-role role-${role}`;
+    }
+  } else {
+    closeUserDropdown();
+    closeQuickAdd();
+  }
+  updateBranchDropdown(state.treeData?.featured_roots || []);
+}
+
+async function performLogout() {
+  closeUserDropdown();
+  setMobileMenuOpen(false);
+  try {
+    await apiFetch('/api/auth/logout', { method: 'POST' });
+  } catch {}
+  await fetchAuthMe();
+  state.focusId = null;
+  state.selectedId = null;
+  state.selectedDetail = null;
+  state.history = [];
+  state.historyIdx = -1;
+  closeInspector();
+  closeQuickAdd();
+  updateAuthUI();
+  await fetchTree({ silent: true, refit: true });
+  showToast(t('auth.signed_out_toast'));
+}
+
+async function handlePostLogin(user) {
+  updateAuthUI();
+  state.focusId = null;
+  state.history = [];
+  state.historyIdx = -1;
+  await fetchTree({ silent: true, refit: true });
+  if (user?.must_change_password) {
+    openChangePasswordModal({
+      forced: true,
+      onLogout: performLogout,
+      onSuccess: () => updateAuthUI(),
+    });
+  }
+}
+
+configureAuthCallbacks({
+  showToast,
+  onSessionExpired: async () => {
+    setAuthState({ role: 'public', user: null, csrfToken: null });
+    updateAuthUI();
+    state.focusId = null;
+    state.selectedId = null;
+    closeInspector();
+    await fetchTree({ silent: true, refit: true });
+    showToast(t('auth.session_expired_toast'));
+  },
+  onMustChangePassword: () => {
+    openChangePasswordModal({
+      forced: true,
+      onLogout: performLogout,
+      onSuccess: () => updateAuthUI(),
+    });
+  },
+});
+
+if (branchSelect) {
+  branchSelect.addEventListener('change', () => {
+    const pid = Number(branchSelect.value);
+    if (!pid) return;
+    setMobileMenuOpen(false);
+    const isDesktop = window.innerWidth > 768;
+    if (!isDesktop) closeInspector();
+    setFocus(pid, { pushHistory: true, select: isDesktop, fit: false });
+  });
+}
+
+if (btnPrivacyInfo) {
+  btnPrivacyInfo.addEventListener('click', () => {
+    setMobileMenuOpen(false);
+    openPrivacyModal();
+  });
+}
+if (focusPrivacyPill) {
+  focusPrivacyPill.addEventListener('click', () => openPrivacyModal());
+}
+if (btnSignIn) {
+  btnSignIn.addEventListener('click', () => {
+    setMobileMenuOpen(false);
+    openLoginModal({ onSuccess: handlePostLogin });
+  });
+}
+if (btnUserMenu) {
+  btnUserMenu.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const isOpen = !userDropdown.classList.contains('hidden');
+    userDropdown.classList.toggle('hidden', isOpen);
+    btnUserMenu.setAttribute('aria-expanded', String(!isOpen));
+  });
+}
+document.addEventListener('click', (e) => {
+  if (userMenuWrap && !userMenuWrap.contains(e.target)) {
+    closeUserDropdown();
+  }
+});
+if (menuAdminBtn) {
+  menuAdminBtn.addEventListener('click', () => {
+    closeUserDropdown();
+    setMobileMenuOpen(false);
+    openAdminModal({
+      graph: state.graph,
+      onSettingsSaved: async () => {
+        await fetchAuthMe();
+        await fetchTree({ silent: true, refit: false });
+        updateAuthUI();
+      },
+    });
+  });
+}
+if (menuChangePwBtn) {
+  menuChangePwBtn.addEventListener('click', () => {
+    closeUserDropdown();
+    setMobileMenuOpen(false);
+    openChangePasswordModal({ forced: false, onSuccess: () => updateAuthUI() });
+  });
+}
+if (menuLogoutBtn) {
+  menuLogoutBtn.addEventListener('click', performLogout);
+}
+
+// Boot (load i18n catalogs and auth state before first render)
 initI18n()
-  .then(() => {
+  .then(async () => {
     syncLangButton();
+    const authInfo = await fetchAuthMe();
+    updateAuthUI();
     readHash();
-    return fetchTree({ silent: true, refit: true });
+    await fetchTree({ silent: true, refit: true });
+    if (authInfo.user?.must_change_password) {
+      openChangePasswordModal({
+        forced: true,
+        onLogout: performLogout,
+        onSuccess: () => updateAuthUI(),
+      });
+    }
   })
   .catch(err => {
     statsPill.textContent = `Error: ${err.message}`;

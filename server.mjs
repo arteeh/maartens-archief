@@ -5,6 +5,21 @@ import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
+import {
+  openAuthDb,
+  getClientIp,
+  isSecureRequest,
+  buildSessionCookie,
+  buildClearSessionCookies,
+  validateOrigin,
+  timingSafeEqualStr,
+  createRateLimiter,
+} from './auth.mjs';
+import {
+  createPrivacyCache,
+  redactFamilyForPublic,
+  normalizeRelMediaPath,
+} from './privacy.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -16,9 +31,20 @@ const THUMBS_DIR = path.join(DATA_DIR, 'thumbs');
 const CROP_CACHE_DIR = path.join(DATA_DIR, 'cache', 'crops');
 const MAX_CROP_CACHE_MB = Math.max(1, Number(process.env.MAX_CROP_CACHE_MB || 128));
 const DB_PATH = process.env.DB_PATH || path.join(DATA_DIR, 'family.db');
+const AUTH_DB_PATH = process.env.AUTH_DB_PATH || path.join(DATA_DIR, 'auth.db');
 const SCHEMA_PATH = path.join(ROOT_DIR, 'schema.sql');
 const HOST = process.env.HOST || '127.0.0.1';
 const PORT = Number(process.env.PORT || 8450);
+const TRUST_PROXY = process.env.TRUST_PROXY === 'true';
+
+const MAX_JSON_BODY_BYTES = 1 * 1024 * 1024;
+const MAX_UPLOAD_BODY_BYTES = 20 * 1024 * 1024;
+const ALLOWED_CROP_SIZES = new Set([96, 160, 256, 512]);
+const MAX_CROP_QUEUE = 16;
+
+const auth = openAuthDb(AUTH_DB_PATH);
+const loginLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 10 });
+const publicApiLimiter = createRateLimiter({ windowMs: 60 * 1000, max: 120 });
 
 fs.mkdirSync(MEDIA_DIR, { recursive: true });
 fs.mkdirSync(THUMBS_DIR, { recursive: true });
@@ -52,15 +78,51 @@ db.exec(`
   END;
 `);
 
-// Idempotent migration: non-destructive normalized crop columns on person_media
+// Idempotent additive migrations (safe for concurrent researchers)
 {
   const pmCols = new Set(db.prepare('PRAGMA table_info(person_media)').all().map(c => c.name));
+  const mediaCols = new Set(db.prepare('PRAGMA table_info(media)').all().map(c => c.name));
+  const evCols = new Set(db.prepare('PRAGMA table_info(evidence)').all().map(c => c.name));
+  const prCols = new Set(db.prepare('PRAGMA table_info(person_remarks)').all().map(c => c.name));
+
+  const alters = [];
   for (const col of ['crop_x', 'crop_y', 'crop_w', 'crop_h']) {
-    if (!pmCols.has(col)) {
-      db.exec(`ALTER TABLE person_media ADD COLUMN ${col} REAL;`);
+    if (!pmCols.has(col)) alters.push(`ALTER TABLE person_media ADD COLUMN ${col} REAL;`);
+  }
+  if (!mediaCols.has('is_public')) {
+    alters.push('ALTER TABLE media ADD COLUMN is_public INTEGER DEFAULT NULL CHECK (is_public IN (0, 1));');
+  }
+  if (!evCols.has('is_public')) {
+    alters.push('ALTER TABLE evidence ADD COLUMN is_public INTEGER DEFAULT NULL CHECK (is_public IN (0, 1));');
+  }
+  if (!prCols.has('is_public')) {
+    alters.push('ALTER TABLE person_remarks ADD COLUMN is_public INTEGER NOT NULL DEFAULT 1 CHECK (is_public IN (0, 1));');
+  }
+
+  const existingSettings = new Set(db.prepare('SELECT key FROM settings').all().map(r => r.key));
+  const missingSettings = [];
+  if (!existingSettings.has('public_featured_roots')) {
+    missingSettings.push(['public_featured_roots', '[]']);
+  }
+  if (!existingSettings.has('privacy_contact_text')) {
+    missingSettings.push(['privacy_contact_text', '']);
+  }
+
+  if (alters.length || missingSettings.length) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const sql of alters) db.exec(sql);
+      const ins = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
+      for (const [k, v] of missingSettings) ins.run(k, v);
+      db.exec('COMMIT');
+    } catch (err) {
+      try { db.exec('ROLLBACK'); } catch {}
+      throw err;
     }
   }
 }
+
+const privacyCache = createPrivacyCache(db);
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -91,33 +153,95 @@ function mimeFor(filePath) {
   return MIME_TYPES[path.extname(filePath).toLowerCase()] || 'application/octet-stream';
 }
 
-function sendJson(res, status, data) {
+const APP_CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self'",
+  "connect-src 'self'",
+  "frame-ancestors 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "object-src 'none'",
+].join('; ');
+
+function applySecurityHeaders(req, res, { isMedia = false } = {}) {
+  res.setHeader('Content-Security-Policy', isMedia ? 'sandbox' : APP_CSP);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  if (isSecureRequest(req, TRUST_PROXY)) {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+}
+
+function sendJson(res, status, data, extraHeaders = {}) {
   const body = JSON.stringify(data);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(body),
-    'Cache-Control': 'no-store',
+    'Cache-Control': 'private, no-store',
+    'Vary': 'Cookie, Authorization',
+    ...extraHeaders,
   });
   res.end(body);
 }
 
-function sendError(res, status, message) {
-  sendJson(res, status, { error: message });
+function sendError(res, status, message, extra = {}) {
+  const payload = { error: message };
+  if (extra.code) payload.code = extra.code;
+  sendJson(res, status, payload, extra.headers || {});
 }
 
 function safeResolve(baseDir, relPath) {
-  const decoded = decodeURIComponent(relPath.replace(/^\/+/, ''));
-  const resolved = path.resolve(baseDir, decoded);
-  if (!resolved.startsWith(baseDir + path.sep) && resolved !== baseDir) {
+  let decoded;
+  try {
+    decoded = decodeURIComponent(String(relPath || '').replace(/^\/+/, ''));
+  } catch {
+    return null;
+  }
+  if (!decoded || decoded.includes('\0') || decoded.includes('\\')) return null;
+  const normBase = path.resolve(baseDir);
+  const resolved = path.resolve(normBase, decoded);
+  if (!resolved.startsWith(normBase + path.sep) && resolved !== normBase) {
+    return null;
+  }
+  // Ensure existing files do not escape via symlinks
+  try {
+    const realBase = fs.realpathSync(normBase);
+    if (fs.existsSync(resolved)) {
+      const realTarget = fs.realpathSync(resolved);
+      if (!realTarget.startsWith(realBase + path.sep) && realTarget !== realBase) {
+        return null;
+      }
+      return realTarget;
+    }
+  } catch {
     return null;
   }
   return resolved;
 }
 
-function serveFile(res, filePath, cacheControl = 'no-cache') {
+function canonicalRelFromUrl(rawRel) {
+  let decoded;
+  try {
+    decoded = decodeURIComponent(String(rawRel || ''));
+  } catch {
+    return null;
+  }
+  return normalizeRelMediaPath(decoded);
+}
+
+function serveFile(res, filePath, cacheControl = 'no-cache', extraHeaders = {}) {
   fs.stat(filePath, (err, stat) => {
     if (err || !stat.isFile()) {
-      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.writeHead(404, {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'private, no-store',
+        ...(extraHeaders.Vary ? { Vary: extraHeaders.Vary } : {}),
+      });
       res.end('Not found');
       return;
     }
@@ -127,12 +251,13 @@ function serveFile(res, filePath, cacheControl = 'no-cache') {
       'Content-Length': stat.size,
       'Cache-Control': cacheControl,
       'ETag': etag,
+      ...extraHeaders,
     });
     fs.createReadStream(filePath).pipe(res);
   });
 }
 
-async function readJsonBody(req, maxBytes = 50 * 1024 * 1024) {
+async function readJsonBody(req, maxBytes = MAX_JSON_BODY_BYTES) {
   const chunks = [];
   let total = 0;
   for await (const chunk of req) {
@@ -249,6 +374,12 @@ function acquireCropSlot() {
     activeCropJobs++;
     return Promise.resolve();
   }
+  if (cropWaitQueue.length >= MAX_CROP_QUEUE) {
+    return Promise.reject(Object.assign(new Error('Image renderer busy; please retry'), {
+      status: 503,
+      headers: { 'Retry-After': '2' },
+    }));
+  }
   return new Promise(resolve => cropWaitQueue.push(resolve));
 }
 function releaseCropSlot() {
@@ -359,46 +490,80 @@ async function renderCropCached(mediaRow, x, y, w, h, size) {
   return promise;
 }
 
-async function saveBase64Media({ file_base64, filename, title = '', caption = '', media_type = '', date_taken = '', place = '', source_url = '' }) {
+function detectSafeUploadType(buf, filename = '') {
+  const extLower = path.extname(String(filename || '')).toLowerCase();
+  const headText = buf.subarray(0, 512).toString('utf8').trimStart().toLowerCase();
+  if (extLower === '.svg' || extLower === '.svgz' || headText.startsWith('<svg') || (headText.startsWith('<?xml') && headText.includes('<svg'))) {
+    throw Object.assign(new Error('SVG uploads are not allowed'), { status: 400 });
+  }
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return { ext: '.jpg', mime: 'image/jpeg', autoType: 'photo' };
+  }
+  if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47 &&
+      buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a) {
+    return { ext: '.png', mime: 'image/png', autoType: 'photo' };
+  }
+  if (buf.length >= 6) {
+    const sig6 = buf.subarray(0, 6).toString('ascii');
+    if (sig6 === 'GIF87a' || sig6 === 'GIF89a') {
+      return { ext: '.gif', mime: 'image/gif', autoType: 'photo' };
+    }
+  }
+  if (buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') {
+    return { ext: '.webp', mime: 'image/webp', autoType: 'photo' };
+  }
+  if (buf.length >= 5 && buf.subarray(0, 5).toString('ascii') === '%PDF-') {
+    return { ext: '.pdf', mime: 'application/pdf', autoType: 'document' };
+  }
+  throw Object.assign(new Error('Unsupported file format (allowed: JPEG, PNG, WebP, GIF, PDF)'), { status: 400 });
+}
+
+async function saveBase64Media({ file_base64, filename, title = '', caption = '', media_type = '', date_taken = '', place = '', source_url = '', is_public = undefined }) {
+  const cleanSourceUrl = validateHttpUrl(source_url, 'source_url');
   const rawBase64 = String(file_base64).includes(',')
     ? String(file_base64).split(',').pop()
     : String(file_base64);
   const buf = Buffer.from(rawBase64, 'base64');
   if (!buf.length) throw Object.assign(new Error('Empty file'), { status: 400 });
+  if (buf.length > MAX_UPLOAD_BODY_BYTES) {
+    throw Object.assign(new Error('Uploaded file exceeds maximum allowed size'), { status: 413 });
+  }
 
+  const detected = detectSafeUploadType(buf, filename);
   const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
   const existing = db.prepare('SELECT * FROM media WHERE sha256 = ? LIMIT 1').get(sha256);
   if (existing) return existing;
 
-  const cleanExt = (path.extname(filename || '') || '.bin').toLowerCase().replace(/[^.a-z0-9]/g, '') || '.bin';
   const baseStem = path.basename(filename || 'file', path.extname(filename || ''))
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, '_')
     .slice(0, 40) || 'file';
-  const relPath = `uploads/${sha256.slice(0, 12)}_${baseStem}${cleanExt}`;
+  const relPath = `uploads/${sha256.slice(0, 12)}_${baseStem}${detected.ext}`;
   const absPath = path.join(MEDIA_DIR, relPath);
   fs.mkdirSync(path.dirname(absPath), { recursive: true });
   fs.writeFileSync(absPath, buf);
 
-  const mime = mimeFor(relPath);
   const validMediaTypes = ['photo', 'document', 'audio', 'video', 'other'];
-  const autoType = mime.startsWith('image/') ? 'photo'
-    : mime === 'application/pdf' ? 'document'
-    : mime.startsWith('audio/') ? 'audio'
-    : mime.startsWith('video/') ? 'video'
-    : 'other';
-  const inferredType = validMediaTypes.includes(media_type) ? media_type : autoType;
+  const inferredType = validMediaTypes.includes(media_type) ? media_type : detected.autoType;
   let thumbRel = '';
-  if (mime.startsWith('image/') && !mime.includes('svg')) {
+  if (detected.mime.startsWith('image/')) {
     thumbRel = await generateThumb(absPath, `uploads/${sha256.slice(0, 12)}_${baseStem}.jpg`);
   }
 
+  const normPublic = normalizeTriStatePublic(is_public);
   const info = db.prepare(`
-    INSERT INTO media (file_path, thumb_path, media_type, mime_type, title, caption, date_taken, place, source_url, sha256, file_size)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(relPath, thumbRel, inferredType, mime, title || filename || '', caption || '', date_taken || '', place || '', source_url || '', sha256, buf.length);
+    INSERT INTO media (file_path, thumb_path, media_type, mime_type, title, caption, date_taken, place, source_url, sha256, file_size, is_public)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(relPath, thumbRel, inferredType, detected.mime, title || filename || '', caption || '', date_taken || '', place || '', cleanSourceUrl, sha256, buf.length, normPublic);
 
   return db.prepare('SELECT * FROM media WHERE id = ?').get(info.lastInsertRowid);
+}
+
+function normalizeTriStatePublic(val) {
+  if (val === undefined || val === null || val === '' || val === 'auto') return null;
+  if (val === 1 || val === '1' || val === true) return 1;
+  if (val === 0 || val === '0' || val === false) return 0;
+  throw Object.assign(new Error('Invalid is_public value (expected null/auto, 0, or 1)'), { status: 400 });
 }
 
 // ---------- SQL Query Helpers ----------
@@ -441,9 +606,13 @@ function getDbVersion() {
         END
       ), 0) FROM family_children) AS fc_sig,
       COALESCE((SELECT MAX(id) FROM person_evidence), 0) AS max_pe,
-      COALESCE((SELECT MAX(id) FROM events), 0) AS max_ev
+      COALESCE((SELECT MAX(id) FROM events), 0) AS max_ev,
+      (SELECT COALESCE(SUM(id * (COALESCE(is_public, 2) + 1)), 0) FROM media) AS media_pub_sig,
+      (SELECT COALESCE(SUM(id * (COALESCE(is_public, 2) + 1)), 0) FROM evidence) AS ev_pub_sig,
+      (SELECT COALESCE(SUM(id * (is_public + 1)), 0) FROM person_remarks) AS pr_pub_sig,
+      COALESCE((SELECT GROUP_CONCAT(key || '=' || value, '|') FROM (SELECT key, value FROM settings ORDER BY key ASC)), '') AS settings_sig
   `).get();
-  const sig = `${dv.data_version}:${stats.persons}:${stats.families}:${stats.media}:${stats.evidence}:${stats.remarks}:${stats.max_p}:${stats.max_f}:${stats.max_e}:${stats.max_pr}:${stats.max_pr_id}:${stats.max_pm}:${stats.crop_cnt}:${stats.crop_sig}:${stats.media_dates}:${stats.fam_sig}:${stats.max_fc}:${stats.fc_sig}:${stats.max_pe}:${stats.max_ev}`;
+  const sig = `${dv.data_version}:${stats.persons}:${stats.families}:${stats.media}:${stats.evidence}:${stats.remarks}:${stats.max_p}:${stats.max_f}:${stats.max_e}:${stats.max_pr}:${stats.max_pr_id}:${stats.max_pm}:${stats.crop_cnt}:${stats.crop_sig}:${stats.media_dates}:${stats.fam_sig}:${stats.max_fc}:${stats.fc_sig}:${stats.max_pe}:${stats.max_ev}:${stats.media_pub_sig}:${stats.ev_pub_sig}:${stats.pr_pub_sig}:${stats.settings_sig}`;
   return {
     version: sig,
     stats: {
@@ -456,6 +625,67 @@ function getDbVersion() {
   };
 }
 
+function getPrivacySnap() {
+  const ver = getDbVersion();
+  return { ver, snap: privacyCache.get(ver.version) };
+}
+
+function getPublicVersionToken(ver, snap) {
+  const raw = [
+    snap.publicContentSig,
+    getSetting('public_root_person_id', ''),
+    getSetting('public_featured_roots', '[]'),
+    getSetting('privacy_contact_text', ''),
+  ].join('|');
+  return crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16);
+}
+
+function getSetting(key, fallback = '') {
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+  return row ? row.value : fallback;
+}
+
+function getPublicFeaturedRootIds() {
+  const raw = getSetting('public_featured_roots', '[]');
+  try {
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return [];
+    const out = [];
+    const seen = new Set();
+    for (const v of arr) {
+      const id = Number(v);
+      if (Number.isInteger(id) && id > 0 && !seen.has(id)) {
+        seen.add(id);
+        out.push(id);
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function getPublicFeaturedRoots(snap) {
+  const ids = getPublicFeaturedRootIds().filter(id => snap.publicPersonIds.has(id));
+  if (!ids.length) return [];
+  const stmt = db.prepare(`
+    SELECT id, given_name, surname, nickname, display_name, birth_year, death_year
+    FROM persons WHERE id = ?
+  `);
+  const list = [];
+  for (const id of ids) {
+    const p = stmt.get(id);
+    if (!p) continue;
+    list.push({
+      id: p.id,
+      display_name: computeDisplayName(p),
+      birth_year: p.birth_year ?? null,
+      death_year: p.death_year ?? null,
+    });
+  }
+  return list;
+}
+
 function getRootPersonId() {
   const row = db.prepare("SELECT value FROM settings WHERE key = 'root_person_id'").get();
   if (row) {
@@ -466,8 +696,77 @@ function getRootPersonId() {
   return first ? first.id : null;
 }
 
-function getTreeData() {
-  const persons = db.prepare(`
+function getPublicRootPersonId(snap) {
+  const raw = getSetting('public_root_person_id', '');
+  if (raw) {
+    const id = Number(raw);
+    if (Number.isInteger(id) && snap.publicPersonIds.has(id)) return id;
+  }
+  const featured = getPublicFeaturedRootIds().filter(id => snap.publicPersonIds.has(id));
+  if (featured.length) return featured[0];
+  // Dynamically pick a well-connected deceased/public person (no hardcoded IDs or names)
+  const candidates = db.prepare(`
+    SELECT p.id,
+      (SELECT COUNT(*) FROM families f WHERE f.partner1_id = p.id OR f.partner2_id = p.id) +
+      (SELECT COUNT(*) FROM family_children fc WHERE fc.child_id = p.id) AS deg
+    FROM persons p
+    ORDER BY deg DESC, p.id ASC
+  `).all();
+  for (const c of candidates) {
+    if (snap.publicPersonIds.has(c.id)) return c.id;
+  }
+  return null;
+}
+
+function pickPublicPrimaryMediaForPerson(personId, profileMediaId, snap) {
+  const rows = db.prepare(`
+    SELECT m.id, m.file_path, m.thumb_path, m.media_type, pm.is_primary, pm.sort_order,
+           pm.crop_x, pm.crop_y, pm.crop_w, pm.crop_h
+    FROM person_media pm
+    JOIN media m ON m.id = pm.media_id
+    WHERE pm.person_id = ?
+    ORDER BY (CASE WHEN m.id = ? THEN 0 ELSE 1 END), pm.is_primary DESC,
+             CASE m.media_type WHEN 'photo' THEN 0 ELSE 1 END, pm.sort_order ASC, m.id ASC
+  `).all(personId, profileMediaId || -1);
+  const pubRows = rows.filter(r => snap.publicMediaIds.has(r.id));
+  if (!pubRows.length) return null;
+  return pubRows.find(r => r.id === profileMediaId)
+    || pubRows.find(r => r.is_primary && r.media_type === 'photo')
+    || pubRows.find(r => r.media_type === 'photo')
+    || null;
+}
+
+function getTreeData(role = 'admin', snap = null) {
+  const isPublic = role === 'public';
+  const verObj = getDbVersion();
+  const psnap = snap || (isPublic ? privacyCache.get(verObj.version) : null);
+
+  // Precompute public counts per person in O(N) when in public mode
+  let pubMediaCountByPerson = null;
+  let pubEvCountByPerson = null;
+  let pubRemCountByPerson = null;
+  if (isPublic) {
+    pubMediaCountByPerson = new Map();
+    for (const pm of db.prepare('SELECT person_id, media_id FROM person_media').all()) {
+      if (psnap.publicMediaIds.has(pm.media_id)) {
+        pubMediaCountByPerson.set(pm.person_id, (pubMediaCountByPerson.get(pm.person_id) || 0) + 1);
+      }
+    }
+    pubEvCountByPerson = new Map();
+    for (const pe of db.prepare('SELECT person_id, evidence_id FROM person_evidence').all()) {
+      if (psnap.publicEvidenceIds.has(pe.evidence_id)) {
+        pubEvCountByPerson.set(pe.person_id, (pubEvCountByPerson.get(pe.person_id) || 0) + 1);
+      }
+    }
+    pubRemCountByPerson = new Map();
+    for (const pr of db.prepare('SELECT person_id, id FROM person_remarks WHERE is_public = 1').all()) {
+      if (psnap.publicRemarkIds.has(pr.id)) {
+        pubRemCountByPerson.set(pr.person_id, (pubRemCountByPerson.get(pr.person_id) || 0) + 1);
+      }
+    }
+  }
+
+  const rawPersons = db.prepare(`
     SELECT
       p.id, p.geni_id, p.given_name, p.surname, p.married_name, p.nickname, p.suffix,
       p.display_name, p.sex, p.is_living,
@@ -496,12 +795,42 @@ function getTreeData() {
     )
     LEFT JOIN person_media pm_crop ON pm_crop.person_id = p.id AND pm_crop.media_id = COALESCE(pm_direct.id, pm_fallback.id)
     ORDER BY p.id ASC
-  `).all().map(p => {
-    const urls = mediaUrls(p.primary_file_path, p.primary_thumb_path);
-    const cropUrl = buildCropUrl(p.primary_media_id, p, 256);
-    return {
+  `).all();
+
+  const persons = [];
+  for (const p of rawPersons) {
+    if (isPublic && !psnap.publicPersonIds.has(p.id)) continue;
+
+    let primId = p.primary_media_id || null;
+    let primFile = p.primary_file_path;
+    let primThumb = p.primary_thumb_path;
+    let cx = p.crop_x ?? null;
+    let cy = p.crop_y ?? null;
+    let cw = p.crop_w ?? null;
+    let ch = p.crop_h ?? null;
+
+    if (isPublic && (!primId || !psnap.publicMediaIds.has(primId))) {
+      const alt = pickPublicPrimaryMediaForPerson(p.id, p.profile_media_id, psnap);
+      if (alt) {
+        primId = alt.id;
+        primFile = alt.file_path;
+        primThumb = alt.thumb_path;
+        cx = alt.crop_x ?? null;
+        cy = alt.crop_y ?? null;
+        cw = alt.crop_w ?? null;
+        ch = alt.crop_h ?? null;
+      } else {
+        primId = null;
+        primFile = null;
+        primThumb = null;
+        cx = cy = cw = ch = null;
+      }
+    }
+
+    const urls = mediaUrls(primFile, primThumb);
+    const cropUrl = buildCropUrl(primId, { crop_x: cx, crop_y: cy, crop_w: cw, crop_h: ch }, 256);
+    const item = {
       id: p.id,
-      geni_id: p.geni_id,
       given_name: p.given_name,
       surname: p.surname,
       married_name: p.married_name,
@@ -509,7 +838,7 @@ function getTreeData() {
       suffix: p.suffix,
       display_name: computeDisplayName(p),
       sex: p.sex,
-      is_living: !!p.is_living,
+      is_living: isPublic ? false : !!p.is_living,
       birth_date: p.birth_date,
       birth_year: p.birth_year,
       birth_place: p.birth_place,
@@ -517,20 +846,22 @@ function getTreeData() {
       death_year: p.death_year,
       death_place: p.death_place,
       occupation: p.occupation,
-      primary_media_id: p.primary_media_id || null,
-      crop_x: p.crop_x ?? null,
-      crop_y: p.crop_y ?? null,
-      crop_w: p.crop_w ?? null,
-      crop_h: p.crop_h ?? null,
+      primary_media_id: primId,
+      crop_x: cx,
+      crop_y: cy,
+      crop_w: cw,
+      crop_h: ch,
       thumb_url: cropUrl || urls.thumb_url,
       photo_url: urls.photo_url,
-      media_count: p.media_count,
-      evidence_count: p.evidence_count,
-      remarks_count: p.remarks_count,
+      media_count: isPublic ? (pubMediaCountByPerson.get(p.id) || 0) : p.media_count,
+      evidence_count: isPublic ? (pubEvCountByPerson.get(p.id) || 0) : p.evidence_count,
+      remarks_count: isPublic ? (pubRemCountByPerson.get(p.id) || 0) : p.remarks_count,
     };
-  });
+    if (!isPublic) item.geni_id = p.geni_id;
+    persons.push(item);
+  }
 
-  const families = db.prepare(`
+  const rawFamilies = db.prepare(`
     SELECT id, geni_id, partner1_id, partner2_id, relation_type,
            marriage_date, marriage_year, marriage_place,
            divorce_date, divorce_year
@@ -538,7 +869,7 @@ function getTreeData() {
     ORDER BY id ASC
   `).all();
 
-  const children = db.prepare(`
+  const rawChildren = db.prepare(`
     SELECT fc.family_id, fc.child_id, fc.relationship, fc.sort_order
     FROM family_children fc
     LEFT JOIN persons p ON p.id = fc.child_id
@@ -549,9 +880,40 @@ function getTreeData() {
              fc.child_id ASC
   `).all();
 
+  let families = rawFamilies;
+  let children = rawChildren;
+
+  if (isPublic) {
+    const childrenByFam = new Map();
+    for (const c of rawChildren) {
+      let arr = childrenByFam.get(c.family_id);
+      if (!arr) { arr = []; childrenByFam.set(c.family_id, arr); }
+      arr.push(c);
+    }
+    families = [];
+    children = [];
+    for (const f of rawFamilies) {
+      const red = redactFamilyForPublic(f, childrenByFam.get(f.id) || [], psnap);
+      if (!red) continue;
+      families.push({
+        id: red.id,
+        partner1_id: red.partner1_id,
+        partner2_id: red.partner2_id,
+        relation_type: red.relation_type,
+        marriage_date: red.marriage_date,
+        marriage_year: red.marriage_year,
+        marriage_place: red.marriage_place,
+        divorce_date: red.divorce_date,
+        divorce_year: red.divorce_year,
+      });
+      for (const c of red.children) children.push(c);
+    }
+  }
+
   const altNames = db.prepare('SELECT person_id, full_name FROM person_names').all();
   const altByPerson = new Map();
   for (const row of altNames) {
+    if (isPublic && !psnap.publicPersonIds.has(row.person_id)) continue;
     let arr = altByPerson.get(row.person_id);
     if (!arr) { arr = []; altByPerson.set(row.person_id, arr); }
     arr.push(row.full_name);
@@ -561,22 +923,42 @@ function getTreeData() {
     if (alts) p.alt_names = alts;
   }
 
-  const ver = getDbVersion();
+  if (isPublic) {
+    return {
+      version: getPublicVersionToken(verObj, psnap),
+      stats: {
+        persons: persons.length,
+        families: families.length,
+        media: psnap.publicMediaIds.size,
+        evidence: psnap.publicEvidenceIds.size,
+        remarks: psnap.publicRemarkIds.size,
+      },
+      root_person_id: getPublicRootPersonId(psnap),
+      featured_roots: getPublicFeaturedRoots(psnap),
+      persons,
+      families,
+      children,
+    };
+  }
+
   return {
-    version: ver.version,
-    stats: ver.stats,
+    version: verObj.version,
+    stats: verObj.stats,
     root_person_id: getRootPersonId(),
+    featured_roots: getPublicFeaturedRoots(privacyCache.get(verObj.version)),
     persons,
     families,
     children,
   };
 }
 
-function miniPerson(id) {
+function miniPerson(id, role = 'admin', snap = null) {
   if (!id) return null;
+  const isPublic = role === 'public';
+  if (isPublic && snap && !snap.publicPersonIds.has(id)) return null;
   const p = db.prepare(`
     SELECT p.id, p.given_name, p.surname, p.married_name, p.nickname, p.display_name,
-           p.sex, p.is_living, p.birth_year, p.death_year,
+           p.sex, p.is_living, p.birth_year, p.death_year, p.profile_media_id,
            COALESCE(m1.id, m2.id) AS primary_media_id,
            COALESCE(m1.file_path, m2.file_path) AS fp,
            CASE WHEN m1.id IS NOT NULL THEN m1.thumb_path ELSE m2.thumb_path END AS tp,
@@ -584,16 +966,36 @@ function miniPerson(id) {
     FROM persons p
     LEFT JOIN media m1 ON m1.id = p.profile_media_id
     LEFT JOIN media m2 ON m2.id = (
-      SELECT pm.media_id FROM person_media pm JOIN media mm ON mm.id = pm.media_id
-      WHERE pm.person_id = p.id AND mm.media_type = 'photo'
-      ORDER BY pm.is_primary DESC, pm.sort_order ASC LIMIT 1
+      SELECT pm2.media_id FROM person_media pm2 JOIN media mm ON mm.id = pm2.media_id
+      WHERE pm2.person_id = p.id AND mm.media_type = 'photo'
+      ORDER BY pm2.is_primary DESC, pm2.sort_order ASC, pm2.media_id ASC LIMIT 1
     )
     LEFT JOIN person_media pmc ON pmc.person_id = p.id AND pmc.media_id = COALESCE(m1.id, m2.id)
     WHERE p.id = ?
   `).get(id);
   if (!p) return null;
-  const urls = mediaUrls(p.fp, p.tp);
-  const cropUrl = buildCropUrl(p.primary_media_id, p, 160);
+
+  let primId = p.primary_media_id;
+  let fp = p.fp;
+  let tp = p.tp;
+  let cropObj = p;
+  if (isPublic && snap && (!primId || !snap.publicMediaIds.has(primId))) {
+    const alt = pickPublicPrimaryMediaForPerson(p.id, p.profile_media_id, snap);
+    if (alt) {
+      primId = alt.id;
+      fp = alt.file_path;
+      tp = alt.thumb_path;
+      cropObj = alt;
+    } else {
+      primId = null;
+      fp = null;
+      tp = null;
+      cropObj = null;
+    }
+  }
+
+  const urls = mediaUrls(fp, tp);
+  const cropUrl = buildCropUrl(primId, cropObj, 160);
   return {
     id: p.id,
     display_name: computeDisplayName(p),
@@ -601,18 +1003,20 @@ function miniPerson(id) {
     surname: p.surname,
     nickname: p.nickname,
     sex: p.sex,
-    is_living: !!p.is_living,
+    is_living: isPublic ? false : !!p.is_living,
     birth_year: p.birth_year,
     death_year: p.death_year,
     thumb_url: cropUrl || urls.thumb_url,
   };
 }
 
-function getMediaDetail(mediaId) {
+function getMediaDetail(mediaId, role = 'admin', snap = null) {
+  const isPublic = role === 'public';
+  if (isPublic && snap && !snap.publicMediaIds.has(mediaId)) return null;
   const m = db.prepare('SELECT * FROM media WHERE id = ?').get(mediaId);
   if (!m) return null;
   const urls = mediaUrls(m.file_path, m.thumb_path);
-  const tagged = db.prepare(`
+  let tagged = db.prepare(`
     SELECT p.id,
            COALESCE(NULLIF(p.display_name,''), TRIM(p.given_name || ' ' || p.surname)) AS name,
            pm.role,
@@ -623,22 +1027,39 @@ function getMediaDetail(mediaId) {
     JOIN persons p ON p.id = pm.person_id
     WHERE pm.media_id = ?
     ORDER BY is_primary DESC, p.id ASC
-  `).all(mediaId).map(t => ({
+  `).all(mediaId);
+  if (isPublic && snap) {
+    tagged = tagged.filter(t => snap.publicPersonIds.has(t.id));
+  }
+  tagged = tagged.map(t => ({
     ...t,
     is_primary: !!t.is_primary,
     crop_url: buildCropUrl(mediaId, t, 256),
   }));
-  const evCount = db.prepare('SELECT COUNT(*) AS c FROM evidence WHERE media_id = ?').get(mediaId).c;
-  return {
+
+  let evCount;
+  if (isPublic && snap) {
+    evCount = db.prepare('SELECT id FROM evidence WHERE media_id = ?').all(mediaId)
+      .filter(e => snap.publicEvidenceIds.has(e.id)).length;
+  } else {
+    evCount = db.prepare('SELECT COUNT(*) AS c FROM evidence WHERE media_id = ?').get(mediaId).c;
+  }
+
+  const out = {
     ...m,
     url: urls.photo_url,
     thumb_url: urls.thumb_url,
     tagged_persons: tagged,
     evidence_count: evCount,
   };
+  if (isPublic) {
+    delete out.geni_media_id;
+  }
+  return out;
 }
 
-function getFamilyDetail(familyId) {
+function getFamilyDetail(familyId, role = 'admin', snap = null) {
+  const isPublic = role === 'public';
   const f = db.prepare('SELECT * FROM families WHERE id = ?').get(familyId);
   if (!f) return null;
   const childRows = db.prepare(`
@@ -648,6 +1069,31 @@ function getFamilyDetail(familyId) {
     WHERE fc.family_id = ?
     ORDER BY CASE WHEN p.birth_year IS NULL THEN 1 ELSE 0 END, p.birth_year ASC, fc.sort_order ASC, fc.child_id ASC
   `).all(f.id);
+
+  if (isPublic && snap) {
+    const red = redactFamilyForPublic(f, childRows, snap);
+    if (!red) return null;
+    return {
+      id: red.id,
+      family_id: red.id,
+      partner1_id: red.partner1_id,
+      partner2_id: red.partner2_id,
+      partner1: miniPerson(red.partner1_id, 'public', snap),
+      partner2: miniPerson(red.partner2_id, 'public', snap),
+      relation_type: red.relation_type,
+      marriage_date: red.marriage_date,
+      marriage_year: red.marriage_year,
+      marriage_place: red.marriage_place,
+      divorce_date: red.divorce_date,
+      divorce_year: red.divorce_year,
+      notes: '',
+      children: red.children.map(c => {
+        const mp = miniPerson(c.child_id, 'public', snap);
+        return mp ? { ...mp, family_id: f.id, relationship: c.relationship, sort_order: c.sort_order } : null;
+      }).filter(Boolean),
+    };
+  }
+
   return {
     id: f.id,
     family_id: f.id,
@@ -686,16 +1132,22 @@ function cleanupEmptyFamilyIfBare(familyId) {
   return Number(res.changes || 0) > 0;
 }
 
-function getPersonDetail(id) {
+function getPersonDetail(id, role = 'admin', snap = null) {
+  const isPublic = role === 'public';
+  if (isPublic && snap && !snap.publicPersonIds.has(id)) return null;
+
   const person = db.prepare('SELECT * FROM persons WHERE id = ?').get(id);
   if (!person) return null;
 
   const alt_names = db.prepare('SELECT * FROM person_names WHERE person_id = ? ORDER BY id ASC').all(id);
-  const events = db.prepare(`
+  const rawEvents = db.prepare(`
     SELECT * FROM events
     WHERE person_id = ?
     ORDER BY CASE WHEN event_year IS NULL THEN 1 ELSE 0 END, event_year ASC, id ASC
   `).all(id);
+  const events = isPublic
+    ? rawEvents.map(ev => ({ ...ev, notes: '' }))
+    : rawEvents;
 
   // Parent families
   const parentLinks = db.prepare(`
@@ -709,28 +1161,58 @@ function getPersonDetail(id) {
     ORDER BY CASE fc.relationship WHEN 'biological' THEN 0 ELSE 1 END, fc.family_id ASC
   `).all(id);
 
-  const parents = parentLinks.map(pl => ({
-    family_id: pl.family_id,
-    relationship: pl.relationship,
-    sort_order: pl.sort_order,
-    relation_type: pl.relation_type,
-    marriage_date: pl.marriage_date,
-    marriage_year: pl.marriage_year,
-    marriage_place: pl.marriage_place,
-    divorce_date: pl.divorce_date,
-    divorce_year: pl.divorce_year,
-    notes: pl.notes,
-    partner1: miniPerson(pl.partner1_id),
-    partner2: miniPerson(pl.partner2_id),
-  }));
+  const parents = [];
+  for (const pl of parentLinks) {
+    if (isPublic && snap) {
+      const red = redactFamilyForPublic(
+        { ...pl, id: pl.family_id },
+        [{ child_id: id }],
+        snap
+      );
+      if (!red || (red.partner1_id === null && red.partner2_id === null)) continue;
+      parents.push({
+        family_id: pl.family_id,
+        relationship: pl.relationship,
+        sort_order: pl.sort_order,
+        relation_type: red.relation_type,
+        marriage_date: red.marriage_date,
+        marriage_year: red.marriage_year,
+        marriage_place: red.marriage_place,
+        divorce_date: red.divorce_date,
+        divorce_year: red.divorce_year,
+        notes: '',
+        partner1: miniPerson(red.partner1_id, 'public', snap),
+        partner2: miniPerson(red.partner2_id, 'public', snap),
+      });
+    } else {
+      parents.push({
+        family_id: pl.family_id,
+        relationship: pl.relationship,
+        sort_order: pl.sort_order,
+        relation_type: pl.relation_type,
+        marriage_date: pl.marriage_date,
+        marriage_year: pl.marriage_year,
+        marriage_place: pl.marriage_place,
+        divorce_date: pl.divorce_date,
+        divorce_year: pl.divorce_year,
+        notes: pl.notes,
+        partner1: miniPerson(pl.partner1_id),
+        partner2: miniPerson(pl.partner2_id),
+      });
+    }
+  }
 
   // Siblings (sharing either parent or same parent family)
   const parentIds = new Set();
   const parentFamIds = new Set();
   for (const pl of parentLinks) {
     parentFamIds.add(pl.family_id);
-    if (pl.partner1_id) parentIds.add(pl.partner1_id);
-    if (pl.partner2_id) parentIds.add(pl.partner2_id);
+    if (pl.partner1_id && (!isPublic || !snap || snap.publicPersonIds.has(pl.partner1_id))) {
+      parentIds.add(pl.partner1_id);
+    }
+    if (pl.partner2_id && (!isPublic || !snap || snap.publicPersonIds.has(pl.partner2_id))) {
+      parentIds.add(pl.partner2_id);
+    }
   }
   const siblingMap = new Map();
   if (parentIds.size > 0 || parentFamIds.size > 0) {
@@ -755,8 +1237,9 @@ function getPersonDetail(id) {
     `).all(...params, id);
 
     for (const r of sibRows) {
+      if (isPublic && snap && !snap.publicPersonIds.has(r.child_id)) continue;
       if (!siblingMap.has(r.child_id)) {
-        const mp = miniPerson(r.child_id);
+        const mp = miniPerson(r.child_id, role, snap);
         if (mp) {
           siblingMap.set(r.child_id, {
             ...mp,
@@ -775,8 +1258,8 @@ function getPersonDetail(id) {
     ORDER BY CASE WHEN marriage_year IS NULL THEN 1 ELSE 0 END, marriage_year ASC, id ASC
   `).all(id, id);
 
-  const spouses = famRows.map(f => {
-    const otherId = f.partner1_id === id ? f.partner2_id : f.partner1_id;
+  const spouses = [];
+  for (const f of famRows) {
     const childRows = db.prepare(`
       SELECT fc.child_id, fc.relationship, fc.sort_order
       FROM family_children fc
@@ -784,28 +1267,55 @@ function getPersonDetail(id) {
       WHERE fc.family_id = ?
       ORDER BY CASE WHEN p.birth_year IS NULL THEN 1 ELSE 0 END, p.birth_year ASC, fc.sort_order ASC, fc.child_id ASC
     `).all(f.id);
-    return {
-      family_id: f.id,
-      partner1_id: f.partner1_id,
-      partner2_id: f.partner2_id,
-      partner1: miniPerson(f.partner1_id),
-      partner2: miniPerson(f.partner2_id),
-      relation_type: f.relation_type,
-      marriage_date: f.marriage_date,
-      marriage_year: f.marriage_year,
-      marriage_place: f.marriage_place,
-      divorce_date: f.divorce_date,
-      divorce_year: f.divorce_year,
-      notes: f.notes,
-      partner: miniPerson(otherId),
-      children: childRows.map(c => ({
-        ...miniPerson(c.child_id),
+
+    if (isPublic && snap) {
+      const red = redactFamilyForPublic(f, childRows, snap);
+      if (!red) continue;
+      const otherId = red.partner1_id === id ? red.partner2_id : red.partner1_id;
+      spouses.push({
         family_id: f.id,
-        relationship: c.relationship,
-        sort_order: c.sort_order,
-      })).filter(c => c.id),
-    };
-  });
+        partner1_id: red.partner1_id,
+        partner2_id: red.partner2_id,
+        partner1: miniPerson(red.partner1_id, 'public', snap),
+        partner2: miniPerson(red.partner2_id, 'public', snap),
+        relation_type: red.relation_type,
+        marriage_date: red.marriage_date,
+        marriage_year: red.marriage_year,
+        marriage_place: red.marriage_place,
+        divorce_date: red.divorce_date,
+        divorce_year: red.divorce_year,
+        notes: '',
+        partner: miniPerson(otherId, 'public', snap),
+        children: red.children.map(c => {
+          const mp = miniPerson(c.child_id, 'public', snap);
+          return mp ? { ...mp, family_id: f.id, relationship: c.relationship, sort_order: c.sort_order } : null;
+        }).filter(Boolean),
+      });
+    } else {
+      const otherId = f.partner1_id === id ? f.partner2_id : f.partner1_id;
+      spouses.push({
+        family_id: f.id,
+        partner1_id: f.partner1_id,
+        partner2_id: f.partner2_id,
+        partner1: miniPerson(f.partner1_id),
+        partner2: miniPerson(f.partner2_id),
+        relation_type: f.relation_type,
+        marriage_date: f.marriage_date,
+        marriage_year: f.marriage_year,
+        marriage_place: f.marriage_place,
+        divorce_date: f.divorce_date,
+        divorce_year: f.divorce_year,
+        notes: f.notes,
+        partner: miniPerson(otherId),
+        children: childRows.map(c => ({
+          ...miniPerson(c.child_id),
+          family_id: f.id,
+          relationship: c.relationship,
+          sort_order: c.sort_order,
+        })).filter(c => c.id),
+      });
+    }
+  }
 
   // Media
   const mediaRows = db.prepare(`
@@ -818,11 +1328,12 @@ function getPersonDetail(id) {
              CASE m.media_type WHEN 'photo' THEN 0 ELSE 1 END, pm.sort_order ASC, m.id ASC
   `).all(id, person.profile_media_id || -1);
 
-  const media = mediaRows.map(m => {
+  const media = [];
+  for (const m of mediaRows) {
+    if (isPublic && snap && !snap.publicMediaIds.has(m.id)) continue;
     const urls = mediaUrls(m.file_path, m.thumb_path);
     const cropUrl = buildCropUrl(m.id, m, 256);
-    // Also fetch tagged people (with their face crop boxes!) and evidence refs for this media item
-    const tagged = db.prepare(`
+    let tagged = db.prepare(`
       SELECT p.id, COALESCE(NULLIF(p.display_name,''), TRIM(p.given_name || ' ' || p.surname)) AS name,
              pm.role,
              CASE WHEN p.profile_media_id = pm.media_id THEN 1 ELSE pm.is_primary END AS is_primary,
@@ -830,14 +1341,20 @@ function getPersonDetail(id) {
       FROM person_media pm JOIN persons p ON p.id = pm.person_id
       WHERE pm.media_id = ?
       ORDER BY is_primary DESC, p.id ASC
-    `).all(m.id).map(t => ({
+    `).all(m.id);
+    if (isPublic && snap) {
+      tagged = tagged.filter(t => snap.publicPersonIds.has(t.id));
+    }
+    tagged = tagged.map(t => ({
       ...t,
       is_primary: !!t.is_primary,
       crop_url: buildCropUrl(m.id, t, 256),
     }));
-    const evCount = db.prepare('SELECT COUNT(*) AS c FROM evidence WHERE media_id = ?').get(m.id).c;
+    const evCount = (isPublic && snap)
+      ? db.prepare('SELECT id FROM evidence WHERE media_id = ?').all(m.id).filter(e => snap.publicEvidenceIds.has(e.id)).length
+      : db.prepare('SELECT COUNT(*) AS c FROM evidence WHERE media_id = ?').get(m.id).c;
     const isPrim = person.profile_media_id ? (m.id === person.profile_media_id) : !!m.is_primary;
-    return {
+    const item = {
       ...m,
       is_primary: isPrim,
       url: urls.photo_url,
@@ -846,13 +1363,15 @@ function getPersonDetail(id) {
       tagged_persons: tagged,
       evidence_count: evCount,
     };
-  });
+    if (isPublic) delete item.geni_media_id;
+    media.push(item);
+  }
 
   // Evidence
   const evidenceRows = db.prepare(`
     SELECT pe.id AS link_id, pe.event_id, pe.claim, pe.notes AS link_notes,
            e.id, e.title, e.evidence_type, e.repository, e.citation, e.url,
-           e.media_id, e.event_date, e.transcription, e.notes, e.confidence,
+           e.media_id, e.event_date, e.transcription, e.notes, e.confidence, e.is_public,
            m.file_path AS media_file_path, m.thumb_path AS media_thumb_path,
            m.mime_type AS media_mime_type, m.title AS media_title
     FROM person_evidence pe
@@ -862,19 +1381,27 @@ function getPersonDetail(id) {
     ORDER BY CASE e.confidence WHEN 'high' THEN 0 WHEN 'medium' THEN 1 WHEN 'low' THEN 2 ELSE 3 END, e.id ASC
   `).all(id);
 
-  const evidence = evidenceRows.map(r => {
-    const urls = mediaUrls(r.media_file_path, r.media_thumb_path);
-    return {
+  const evidence = [];
+  for (const r of evidenceRows) {
+    if (isPublic && snap && !snap.publicEvidenceIds.has(r.id)) continue;
+    const mediaVisible = !r.media_id || !isPublic || !snap || snap.publicMediaIds.has(r.media_id);
+    const urls = mediaVisible ? mediaUrls(r.media_file_path, r.media_thumb_path) : { photo_url: null, thumb_url: null };
+    evidence.push({
       ...r,
+      media_id: mediaVisible ? r.media_id : null,
+      media_file_path: mediaVisible ? r.media_file_path : null,
+      media_thumb_path: mediaVisible ? r.media_thumb_path : null,
+      media_mime_type: mediaVisible ? r.media_mime_type : null,
+      media_title: mediaVisible ? r.media_title : null,
       media_url: urls.photo_url,
       media_thumb_url: urls.thumb_url,
-    };
-  });
+    });
+  }
 
   // Remarks & Stories
-  const remarks = db.prepare(`
+  const rawRemarks = db.prepare(`
     SELECT r.id, r.person_id, r.title, r.body, r.category,
-           r.source_label, r.source_url, r.evidence_id, r.sort_order,
+           r.source_label, r.source_url, r.evidence_id, r.sort_order, r.is_public,
            r.created_at, r.updated_at,
            e.title AS evidence_title,
            e.url AS evidence_url,
@@ -885,24 +1412,49 @@ function getPersonDetail(id) {
     ORDER BY r.sort_order ASC, r.id ASC
   `).all(id);
 
+  const remarks = [];
+  for (const r of rawRemarks) {
+    if (isPublic && !r.is_public) continue;
+    const evVisible = !r.evidence_id || !isPublic || !snap || snap.publicEvidenceIds.has(r.evidence_id);
+    remarks.push({
+      ...r,
+      is_public: !!r.is_public,
+      evidence_id: evVisible ? r.evidence_id : null,
+      evidence_title: evVisible ? r.evidence_title : null,
+      evidence_url: evVisible ? r.evidence_url : null,
+      evidence_repository: evVisible ? r.evidence_repository : null,
+    });
+  }
+
   const primaryMedia = media.find(m => m.id === person.profile_media_id)
     || media.find(m => m.is_primary && m.media_type === 'photo')
     || media.find(m => m.media_type === 'photo')
     || null;
 
+  const personOut = {
+    ...person,
+    is_living: isPublic ? false : !!person.is_living,
+    computed_display_name: computeDisplayName(person),
+    profile_media_id: primaryMedia ? primaryMedia.id : null,
+    primary_media_id: primaryMedia ? primaryMedia.id : null,
+    crop_x: primaryMedia ? (primaryMedia.crop_x ?? null) : null,
+    crop_y: primaryMedia ? (primaryMedia.crop_y ?? null) : null,
+    crop_w: primaryMedia ? (primaryMedia.crop_w ?? null) : null,
+    crop_h: primaryMedia ? (primaryMedia.crop_h ?? null) : null,
+    photo_url: primaryMedia ? primaryMedia.url : null,
+    thumb_url: primaryMedia ? (primaryMedia.crop_url || primaryMedia.thumb_url) : null,
+  };
+
+  if (isPublic) {
+    personOut.email = '';
+    personOut.notes = '';
+    personOut.geni_url = '';
+    personOut.geni_id = null;
+    delete personOut.gedcom_id;
+  }
+
   return {
-    person: {
-      ...person,
-      is_living: !!person.is_living,
-      computed_display_name: computeDisplayName(person),
-      primary_media_id: primaryMedia ? primaryMedia.id : null,
-      crop_x: primaryMedia ? (primaryMedia.crop_x ?? null) : null,
-      crop_y: primaryMedia ? (primaryMedia.crop_y ?? null) : null,
-      crop_w: primaryMedia ? (primaryMedia.crop_w ?? null) : null,
-      crop_h: primaryMedia ? (primaryMedia.crop_h ?? null) : null,
-      photo_url: primaryMedia ? primaryMedia.url : null,
-      thumb_url: primaryMedia ? (primaryMedia.crop_url || primaryMedia.thumb_url) : null,
-    },
+    person: personOut,
     alt_names,
     events,
     parents,
@@ -926,9 +1478,9 @@ function validateHttpUrl(raw, fieldName = 'source_url') {
 }
 
 function getRemarkById(id) {
-  return db.prepare(`
+  const row = db.prepare(`
     SELECT r.id, r.person_id, r.title, r.body, r.category,
-           r.source_label, r.source_url, r.evidence_id, r.sort_order,
+           r.source_label, r.source_url, r.evidence_id, r.sort_order, r.is_public,
            r.created_at, r.updated_at,
            e.title AS evidence_title,
            e.url AS evidence_url,
@@ -936,7 +1488,8 @@ function getRemarkById(id) {
     FROM person_remarks r
     LEFT JOIN evidence e ON e.id = r.evidence_id
     WHERE r.id = ?
-  `).get(id) || null;
+  `).get(id);
+  return row ? { ...row, is_public: !!row.is_public } : null;
 }
 
 // ---------- HTTP Router ----------
@@ -945,54 +1498,402 @@ const server = http.createServer(async (req, res) => {
   try {
     const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
     const pathname = urlObj.pathname;
-    const method = req.method || 'GET';
+    const method = (req.method || 'GET').toUpperCase();
+    const isMediaPath = pathname.startsWith('/media/') || pathname.startsWith('/thumbs/');
 
-    // Media & Thumbs
+    applySecurityHeaders(req, res, { isMedia: isMediaPath });
+
+    const clientIp = getClientIp(req, TRUST_PROXY);
+    const secureReq = isSecureRequest(req, TRUST_PROXY);
+    const reqAuth = auth.resolveRequestAuth(req, TRUST_PROXY);
+    const role = reqAuth.role; // 'public' | 'reader' | 'admin'
+    const mediaCacheControl = role === 'public' ? 'private, max-age=300' : 'private, no-store';
+
+    // Reject explicitly supplied invalid/revoked Bearer tokens on API/media routes
+    if (reqAuth.invalidBearer && (pathname.startsWith('/api/') || isMediaPath)) {
+      return sendError(res, 401, 'Invalid or expired API token');
+    }
+
+    // ---------- Media & Thumbs (STRICT server-side AVG authorization!) ----------
     if (method === 'GET' && pathname.startsWith('/media/')) {
-      const target = safeResolve(MEDIA_DIR, pathname.slice('/media/'.length));
-      if (!target) { res.writeHead(403); res.end('Forbidden'); return; }
-      return serveFile(res, target, 'public, max-age=86400');
-    }
-    if (method === 'GET' && pathname.startsWith('/thumbs/')) {
-      const rel = pathname.slice('/thumbs/'.length);
-      const target = safeResolve(THUMBS_DIR, rel);
-      if (target && fs.existsSync(target) && fs.statSync(target).isFile()) {
-        return serveFile(res, target, 'public, max-age=86400');
+      const rawRel = pathname.slice('/media/'.length);
+      const normRel = canonicalRelFromUrl(rawRel);
+      const target = normRel ? safeResolve(MEDIA_DIR, normRel) : null;
+      if (!normRel || !target) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store', 'Vary': 'Cookie, Authorization' });
+        res.end('Not found');
+        return;
       }
-      const fallback = safeResolve(MEDIA_DIR, rel);
-      if (!fallback) { res.writeHead(403); res.end('Forbidden'); return; }
-      return serveFile(res, fallback, 'public, max-age=86400');
+      if (role === 'public') {
+        const { snap } = getPrivacySnap();
+        if (!snap.publicFilePathSet.has(normRel)) {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store', 'Vary': 'Cookie, Authorization' });
+          res.end('Not found');
+          return;
+        }
+      }
+      return serveFile(res, target, mediaCacheControl, { Vary: 'Cookie, Authorization' });
     }
 
-    // API endpoints
+    if (method === 'GET' && pathname.startsWith('/thumbs/')) {
+      const rawRel = pathname.slice('/thumbs/'.length);
+      const normRel = canonicalRelFromUrl(rawRel);
+      if (!normRel) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store', 'Vary': 'Cookie, Authorization' });
+        res.end('Not found');
+        return;
+      }
+      if (role === 'public') {
+        const { snap } = getPrivacySnap();
+        if (!snap.publicThumbPathSet.has(normRel)) {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store', 'Vary': 'Cookie, Authorization' });
+          res.end('Not found');
+          return;
+        }
+      }
+      const target = safeResolve(THUMBS_DIR, normRel);
+      if (target && fs.existsSync(target) && fs.statSync(target).isFile()) {
+        return serveFile(res, target, mediaCacheControl, { Vary: 'Cookie, Authorization' });
+      }
+      const fallback = safeResolve(MEDIA_DIR, normRel);
+      if (!fallback) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store', 'Vary': 'Cookie, Authorization' });
+        res.end('Not found');
+        return;
+      }
+      return serveFile(res, fallback, mediaCacheControl, { Vary: 'Cookie, Authorization' });
+    }
+
+    // ---------- Public Health ----------
     if (pathname === '/api/health' && method === 'GET') {
-      return sendJson(res, 200, { ok: true, db: DB_PATH });
+      return sendJson(res, 200, { ok: true });
     }
 
+    // ---------- Auth Endpoints ----------
+    if (pathname === '/api/auth/me' && method === 'GET') {
+      const headers = {};
+      if (reqAuth.staleCookie) {
+        headers['Set-Cookie'] = buildClearSessionCookies(secureReq);
+      }
+      return sendJson(res, 200, {
+        role,
+        user: reqAuth.user,
+        csrfToken: reqAuth.authMethod === 'cookie' ? reqAuth.csrfToken : null,
+        privacyContact: getSetting('privacy_contact_text', ''),
+      }, headers);
+    }
+
+    if (pathname === '/api/auth/login' && method === 'POST') {
+      const ct = String(req.headers['content-type'] || '').toLowerCase();
+      if (!ct.includes('application/json')) {
+        return sendError(res, 415, 'Content-Type must be application/json');
+      }
+      if (!validateOrigin(req, TRUST_PROXY)) {
+        return sendError(res, 403, 'Invalid request origin');
+      }
+      const rl = loginLimiter.check(clientIp);
+      if (!rl.allowed) {
+        return sendError(res, 429, 'Too many login attempts. Please try again later.', {
+          headers: { 'Retry-After': String(rl.retryAfterSec) },
+        });
+      }
+      const body = await readJsonBody(req, 64 * 1024);
+      const result = await auth.loginWithPassword({
+        username: body.username,
+        password: body.password,
+        ip: clientIp,
+        userAgent: req.headers['user-agent'] || '',
+      });
+      if (!result.ok) {
+        return sendError(res, 401, 'Invalid username or password');
+      }
+      return sendJson(res, 200, {
+        user: result.user,
+        csrfToken: result.csrfToken,
+      }, {
+        'Set-Cookie': buildSessionCookie(result.rawToken, secureReq),
+      });
+    }
+
+    // ---------- Central CSRF & Role Enforcement for ALL Mutating & Admin Routes ----------
+    const isMutating = method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
+
+    if (isMutating && pathname.startsWith('/api/')) {
+      if (role === 'public') {
+        return sendError(res, 401, 'Authentication required');
+      }
+      if (reqAuth.authMethod === 'cookie') {
+        if (!validateOrigin(req, TRUST_PROXY)) {
+          return sendError(res, 403, 'Invalid request origin');
+        }
+        const sentCsrf = String(req.headers['x-csrf-token'] || '');
+        if (!sentCsrf || !reqAuth.csrfToken || !timingSafeEqualStr(sentCsrf, reqAuth.csrfToken)) {
+          return sendError(res, 403, 'Invalid or missing CSRF token');
+        }
+      }
+    }
+
+    if (pathname === '/api/auth/logout' && method === 'POST') {
+      auth.logoutSession(reqAuth.sessionId, reqAuth.user, clientIp);
+      return sendJson(res, 200, { ok: true }, {
+        'Set-Cookie': buildClearSessionCookies(secureReq),
+      });
+    }
+
+    if (pathname === '/api/auth/change-password' && method === 'POST') {
+      const body = await readJsonBody(req, 64 * 1024);
+      const changed = await auth.changePassword({
+        userId: reqAuth.user.id,
+        currentPassword: body.currentPassword,
+        newPassword: body.newPassword,
+        currentSessionId: reqAuth.sessionId,
+        ip: clientIp,
+        userAgent: req.headers['user-agent'] || '',
+      });
+      const headers = {};
+      if (changed.rawToken) {
+        headers['Set-Cookie'] = buildSessionCookie(changed.rawToken, secureReq);
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        user: changed.user,
+        csrfToken: changed.csrfToken,
+      }, headers);
+    }
+
+    // Block all other writes while must_change_password is active
+    if (isMutating && pathname.startsWith('/api/') && reqAuth.user?.must_change_password) {
+      return sendError(res, 403, 'Password change required before making changes', { code: 'MUST_CHANGE_PASSWORD' });
+    }
+
+    // Admin routes require role === 'admin' (401 for public, 403 for reader)
+    if (pathname.startsWith('/api/admin/')) {
+      if (role === 'public') return sendError(res, 401, 'Authentication required');
+      if (role !== 'admin') return sendError(res, 403, 'Admin access required');
+
+      if (pathname === '/api/admin/users' && method === 'GET') {
+        return sendJson(res, 200, { users: auth.listUsers() });
+      }
+      if (pathname === '/api/admin/users' && method === 'POST') {
+        const b = await readJsonBody(req);
+        const created = await auth.createUser({
+          username: b.username,
+          displayName: b.display_name,
+          role: b.role,
+          password: b.password,
+          mustChangePassword: Boolean(b.must_change_password),
+          actor: reqAuth.user,
+          ip: clientIp,
+        });
+        return sendJson(res, 201, { user: created });
+      }
+      let am = pathname.match(/^\/api\/admin\/users\/(\d+)$/);
+      if (am && method === 'PATCH') {
+        const targetId = Number(am[1]);
+        const b = await readJsonBody(req);
+        const updated = await auth.updateUser({
+          id: targetId,
+          displayName: 'display_name' in b ? b.display_name : undefined,
+          role: 'role' in b ? b.role : undefined,
+          isActive: 'is_active' in b ? Boolean(b.is_active) : undefined,
+          resetPassword: 'reset_password' in b ? b.reset_password : undefined,
+          mustChangePassword: 'must_change_password' in b ? Boolean(b.must_change_password) : undefined,
+          unlock: Boolean(b.unlock),
+          actor: reqAuth.user,
+          ip: clientIp,
+        });
+        return sendJson(res, 200, { user: updated });
+      }
+      if (am && method === 'DELETE') {
+        const targetId = Number(am[1]);
+        const resDel = auth.deleteUser({ id: targetId, actor: reqAuth.user, ip: clientIp });
+        return sendJson(res, 200, { ok: true, ...resDel });
+      }
+      am = pathname.match(/^\/api\/admin\/users\/(\d+)\/revoke-sessions$/);
+      if (am && method === 'POST') {
+        const targetId = Number(am[1]);
+        const resRev = auth.revokeUserSessions({ id: targetId, actor: reqAuth.user, ip: clientIp });
+        return sendJson(res, 200, { ok: true, ...resRev });
+      }
+
+      if (pathname === '/api/admin/tokens' && method === 'GET') {
+        return sendJson(res, 200, { tokens: auth.listTokens() });
+      }
+      if (pathname === '/api/admin/tokens' && method === 'POST') {
+        const b = await readJsonBody(req);
+        const uid = b.user_id ? Number(b.user_id) : reqAuth.user.id;
+        const created = auth.createToken({
+          userId: uid,
+          label: b.label,
+          expiresInDays: b.expires_in_days ?? null,
+          actor: reqAuth.user,
+          ip: clientIp,
+        });
+        return sendJson(res, 201, created);
+      }
+      am = pathname.match(/^\/api\/admin\/tokens\/(\d+)$/);
+      if (am && method === 'DELETE') {
+        const resRev = auth.revokeToken({ id: Number(am[1]), actor: reqAuth.user, ip: clientIp });
+        return sendJson(res, 200, { ok: true, ...resRev });
+      }
+
+      if (pathname === '/api/admin/settings' && method === 'GET') {
+        const { snap } = getPrivacySnap();
+        return sendJson(res, 200, {
+          root_person_id: getRootPersonId(),
+          public_root_person_id: getPublicRootPersonId(snap),
+          public_featured_roots: getPublicFeaturedRootIds(),
+          public_featured_roots_resolved: getPublicFeaturedRoots(snap),
+          privacy_contact_text: getSetting('privacy_contact_text', ''),
+          privacy_summary: snap.summary,
+        });
+      }
+      if (pathname === '/api/admin/settings' && method === 'PUT') {
+        const b = await readJsonBody(req);
+        const { snap } = getPrivacySnap();
+        const updates = [];
+        if ('public_root_person_id' in b) {
+          if (b.public_root_person_id === null || b.public_root_person_id === '') {
+            updates.push(['public_root_person_id', '']);
+          } else {
+            const pid = Number(b.public_root_person_id);
+            if (!Number.isInteger(pid) || !snap.publicPersonIds.has(pid)) {
+              return sendError(res, 400, 'public_root_person_id must be a public (deceased) person ID');
+            }
+            updates.push(['public_root_person_id', String(pid)]);
+          }
+        }
+        if ('public_featured_roots' in b) {
+          if (!Array.isArray(b.public_featured_roots)) {
+            return sendError(res, 400, 'public_featured_roots must be an array of person IDs');
+          }
+          const cleanIds = [];
+          const seen = new Set();
+          for (const v of b.public_featured_roots) {
+            const pid = Number(v);
+            if (!Number.isInteger(pid) || pid <= 0) {
+              return sendError(res, 400, 'public_featured_roots contains an invalid person ID');
+            }
+            if (!db.prepare('SELECT id FROM persons WHERE id = ?').get(pid)) {
+              return sendError(res, 400, `Person #${pid} not found`);
+            }
+            if (!seen.has(pid)) {
+              seen.add(pid);
+              cleanIds.push(pid);
+            }
+          }
+          if (cleanIds.length > 20) {
+            return sendError(res, 400, 'Maximum 20 featured roots allowed');
+          }
+          updates.push(['public_featured_roots', JSON.stringify(cleanIds)]);
+        }
+        if ('privacy_contact_text' in b) {
+          const text = String(b.privacy_contact_text ?? '').trim();
+          if (text.length > 1000) {
+            return sendError(res, 400, 'privacy_contact_text must be at most 1000 characters');
+          }
+          updates.push(['privacy_contact_text', text]);
+        }
+
+        if (updates.length) {
+          db.exec('BEGIN IMMEDIATE');
+          try {
+            const upsert = db.prepare('INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+            for (const [k, v] of updates) upsert.run(k, v);
+            db.exec('COMMIT');
+          } catch (err) {
+            try { db.exec('ROLLBACK'); } catch {}
+            throw err;
+          }
+          privacyCache.invalidate();
+          auth.audit({
+            actorUserId: reqAuth.user.id,
+            actorUsername: reqAuth.user.username,
+            action: 'settings_updated',
+            target: updates.map(u => u[0]).join(','),
+            ip: clientIp,
+          });
+        }
+        const { snap: nextSnap } = getPrivacySnap();
+        return sendJson(res, 200, {
+          ok: true,
+          root_person_id: getRootPersonId(),
+          public_root_person_id: getPublicRootPersonId(nextSnap),
+          public_featured_roots: getPublicFeaturedRootIds(),
+          public_featured_roots_resolved: getPublicFeaturedRoots(nextSnap),
+          privacy_contact_text: getSetting('privacy_contact_text', ''),
+          privacy_summary: nextSnap.summary,
+        });
+      }
+
+      if (pathname === '/api/admin/audit' && method === 'GET') {
+        const lim = Number(urlObj.searchParams.get('limit') || 100);
+        return sendJson(res, 200, { entries: auth.listAuditLog(lim) });
+      }
+
+      return sendError(res, 404, 'Not found');
+    }
+
+    // All non-auth genealogy write endpoints require role === 'admin'
+    if (isMutating && pathname.startsWith('/api/')) {
+      if (role !== 'admin') {
+        return sendError(res, 403, 'Admin access required');
+      }
+    }
+
+    // ---------- Read API Endpoints ----------
     if (pathname === '/api/version' && method === 'GET') {
+      if (role === 'public') {
+        const { ver, snap } = getPrivacySnap();
+        return sendJson(res, 200, { version: getPublicVersionToken(ver, snap) });
+      }
       return sendJson(res, 200, getDbVersion());
     }
 
     if (pathname === '/api/tree' && method === 'GET') {
-      return sendJson(res, 200, getTreeData());
+      const snap = role === 'public' ? getPrivacySnap().snap : null;
+      return sendJson(res, 200, getTreeData(role, snap));
     }
 
     if (pathname === '/api/search' && method === 'GET') {
+      if (role === 'public') {
+        const rl = publicApiLimiter.check(`pub:${clientIp}`);
+        if (!rl.allowed) {
+          return sendError(res, 429, 'Rate limit exceeded', { headers: { 'Retry-After': String(rl.retryAfterSec) } });
+        }
+      }
       const q = (urlObj.searchParams.get('q') || '').trim();
       if (!q) return sendJson(res, 200, { results: [] });
       const like = `%${q}%`;
-      const rows = db.prepare(`
-        SELECT DISTINCT p.id, p.given_name, p.surname, p.married_name, p.nickname, p.display_name,
-               p.sex, p.birth_year, p.death_year, p.birth_place, p.death_place
-        FROM persons p
-        LEFT JOIN person_names pn ON pn.person_id = p.id
-        WHERE p.given_name LIKE ? OR p.surname LIKE ? OR p.married_name LIKE ?
-           OR p.nickname LIKE ? OR p.display_name LIKE ? OR pn.full_name LIKE ?
-           OR p.birth_place LIKE ? OR p.death_place LIKE ? OR p.geni_id LIKE ?
-           OR (p.given_name || ' ' || p.surname) LIKE ?
-        ORDER BY p.surname ASC, p.given_name ASC
-        LIMIT 40
-      `).all(like, like, like, like, like, like, like, like, like, like);
+      const isPublic = role === 'public';
+      const snap = isPublic ? getPrivacySnap().snap : null;
+      const rows = isPublic
+        ? db.prepare(`
+            SELECT DISTINCT p.id, p.given_name, p.surname, p.married_name, p.nickname, p.display_name,
+                   p.sex, p.birth_year, p.death_year, p.birth_place, p.death_place
+            FROM persons p
+            LEFT JOIN person_names pn ON pn.person_id = p.id
+            WHERE p.given_name LIKE ? OR p.surname LIKE ? OR p.married_name LIKE ?
+               OR p.nickname LIKE ? OR p.display_name LIKE ? OR pn.full_name LIKE ?
+               OR p.birth_place LIKE ? OR p.death_place LIKE ?
+               OR (p.given_name || ' ' || p.surname) LIKE ?
+            ORDER BY p.surname ASC, p.given_name ASC
+            LIMIT 500
+          `).all(like, like, like, like, like, like, like, like, like)
+            .filter(r => snap.publicPersonIds.has(r.id))
+            .slice(0, 40)
+        : db.prepare(`
+            SELECT DISTINCT p.id, p.given_name, p.surname, p.married_name, p.nickname, p.display_name,
+                   p.sex, p.birth_year, p.death_year, p.birth_place, p.death_place
+            FROM persons p
+            LEFT JOIN person_names pn ON pn.person_id = p.id
+            WHERE p.given_name LIKE ? OR p.surname LIKE ? OR p.married_name LIKE ?
+               OR p.nickname LIKE ? OR p.display_name LIKE ? OR pn.full_name LIKE ?
+               OR p.birth_place LIKE ? OR p.death_place LIKE ? OR p.geni_id LIKE ?
+               OR (p.given_name || ' ' || p.surname) LIKE ?
+            ORDER BY p.surname ASC, p.given_name ASC
+            LIMIT 40
+          `).all(like, like, like, like, like, like, like, like, like, like);
       return sendJson(res, 200, {
         results: rows.map(r => ({ ...r, display_name: computeDisplayName(r) })),
       });
@@ -1011,7 +1912,8 @@ const server = http.createServer(async (req, res) => {
     // Person detail (supports both /api/person/:id and /api/persons/:id)
     let m = pathname.match(/^\/api\/persons?\/(\d+)$/);
     if (m && method === 'GET') {
-      const detail = getPersonDetail(Number(m[1]));
+      const snap = role === 'public' ? getPrivacySnap().snap : null;
+      const detail = getPersonDetail(Number(m[1]), role, snap);
       if (!detail) return sendError(res, 404, 'Person not found');
       return sendJson(res, 200, detail);
     }
@@ -1019,6 +1921,7 @@ const server = http.createServer(async (req, res) => {
     // Create person
     if (pathname === '/api/persons' && method === 'POST') {
       const b = await readJsonBody(req);
+      const cleanGeniUrl = validateHttpUrl(b.geni_url, 'geni_url');
       const by = b.birth_year ?? parseYear(b.birth_date);
       const dy = b.death_year ?? parseYear(b.death_date);
       const info = db.prepare(`
@@ -1032,7 +1935,7 @@ const server = http.createServer(async (req, res) => {
         b.birth_date || '', by, b.birth_place || '',
         b.death_date || '', dy, b.death_place || '',
         b.burial_date || '', b.burial_place || '',
-        b.occupation || '', b.email || '', b.notes || '', b.geni_url || ''
+        b.occupation || '', b.email || '', b.notes || '', cleanGeniUrl
       );
       return sendJson(res, 201, getPersonDetail(Number(info.lastInsertRowid)));
     }
@@ -1054,6 +1957,10 @@ const server = http.createServer(async (req, res) => {
       if ('birth_date' in b && !('birth_year' in b)) b.birth_year = parseYear(b.birth_date);
       if ('death_date' in b && !('death_year' in b)) b.death_year = parseYear(b.death_date);
       if ('is_living' in b) b.is_living = b.is_living ? 1 : 0;
+      if ('geni_url' in b) b.geni_url = validateHttpUrl(b.geni_url, 'geni_url');
+      if ('sex' in b && !['M', 'F', 'X', 'U'].includes(b.sex)) {
+        return sendError(res, 400, 'Invalid sex value');
+      }
 
       const sets = [];
       const vals = [];
@@ -1337,7 +2244,8 @@ const server = http.createServer(async (req, res) => {
     // ---------- Family / Relationship CRUD ----------
     m = pathname.match(/^\/api\/families\/(\d+)$/);
     if (m && method === 'GET') {
-      const fam = getFamilyDetail(Number(m[1]));
+      const snap = role === 'public' ? getPrivacySnap().snap : null;
+      const fam = getFamilyDetail(Number(m[1]), role, snap);
       if (!fam) return sendError(res, 404, 'Family not found');
       return sendJson(res, 200, fam);
     }
@@ -1650,7 +2558,7 @@ const server = http.createServer(async (req, res) => {
       if (!db.prepare('SELECT id FROM persons WHERE id = ?').get(personId)) {
         return sendError(res, 404, 'Person not found');
       }
-      const b = await readJsonBody(req);
+      const b = await readJsonBody(req, MAX_UPLOAD_BODY_BYTES);
       if (!b.file_base64) return sendError(res, 400, 'Missing file_base64');
       const mediaRow = await saveBase64Media(b);
       const isPrimary = b.is_primary ? 1 : 0;
@@ -1682,7 +2590,17 @@ const server = http.createServer(async (req, res) => {
     // Render non-destructive cropped image (cached with bounded LRU eviction)
     m = pathname.match(/^\/api\/media\/(\d+)\/crop$/);
     if (m && method === 'GET') {
+      if (role === 'public') {
+        const rl = publicApiLimiter.check(`pub:${clientIp}`);
+        if (!rl.allowed) {
+          return sendError(res, 429, 'Rate limit exceeded', { headers: { 'Retry-After': String(rl.retryAfterSec) } });
+        }
+      }
       const mediaId = Number(m[1]);
+      const snap = role === 'public' ? getPrivacySnap().snap : null;
+      if (role === 'public' && !snap.publicMediaIds.has(mediaId)) {
+        return sendError(res, 404, 'Media not found');
+      }
       const mediaRow = db.prepare('SELECT * FROM media WHERE id = ?').get(mediaId);
       if (!mediaRow) return sendError(res, 404, 'Media not found');
       if (mediaRow.media_type !== 'photo' && !(mediaRow.mime_type || '').startsWith('image/')) {
@@ -1693,52 +2611,101 @@ const server = http.createServer(async (req, res) => {
       const w = Number(urlObj.searchParams.get('w'));
       const h = Number(urlObj.searchParams.get('h'));
       const rawSize = urlObj.searchParams.get('size');
-      const size = rawSize === null ? 256 : Math.round(Number(rawSize));
+      const size = rawSize === null ? 256 : Number(rawSize);
       if (![x, y, w, h].every(Number.isFinite) || x < 0 || x >= 1 || y < 0 || y >= 1 || w <= 0.005 || h <= 0.005) {
         return sendError(res, 400, 'Invalid crop coordinates (expected normalized x,y,w,h in 0..1)');
       }
-      if (!Number.isFinite(size) || size < 32 || size > 1024) {
-        return sendError(res, 400, 'Invalid size (expected 32..1024)');
+      if (!ALLOWED_CROP_SIZES.has(size)) {
+        return sendError(res, 400, 'Invalid size (allowed: 96, 160, 256, 512)');
       }
-      const cw = Math.min(w, 1 - x);
-      const ch = Math.min(h, 1 - y);
-      const cachePath = await renderCropCached(mediaRow, x, y, cw, ch, size);
-      return serveFile(res, cachePath, 'public, max-age=31536000, immutable');
+
+      // Restrict arbitrary crop params to admin ONLY (non-admins must match a visible stored person_media crop!)
+      let finalX = x, finalY = y, finalW = Math.min(w, 1 - x), finalH = Math.min(h, 1 - y);
+      if (role !== 'admin') {
+        const storedCrops = db.prepare(`
+          SELECT person_id, crop_x, crop_y, crop_w, crop_h
+          FROM person_media
+          WHERE media_id = ? AND crop_x IS NOT NULL AND crop_y IS NOT NULL AND crop_w IS NOT NULL AND crop_h IS NOT NULL
+        `).all(mediaId);
+        const EPS = 1e-4;
+        const matched = storedCrops.find(sc => {
+          if (role === 'public' && !snap.publicPersonIds.has(sc.person_id)) return false;
+          return Math.abs(Number(sc.crop_x) - x) <= EPS &&
+            Math.abs(Number(sc.crop_y) - y) <= EPS &&
+            Math.abs(Number(sc.crop_w) - w) <= EPS &&
+            Math.abs(Number(sc.crop_h) - h) <= EPS;
+        });
+        if (!matched) {
+          return sendError(res, 403, 'Custom crop coordinates require admin access');
+        }
+        finalX = Number(matched.crop_x);
+        finalY = Number(matched.crop_y);
+        finalW = Math.min(Number(matched.crop_w), 1 - finalX);
+        finalH = Math.min(Number(matched.crop_h), 1 - finalY);
+      }
+
+      const cachePath = await renderCropCached(mediaRow, finalX, finalY, finalW, finalH, size);
+      applySecurityHeaders(req, res, { isMedia: true });
+      return serveFile(res, cachePath, mediaCacheControl, { Vary: 'Cookie, Authorization' });
     }
 
     // Serve a person's avatar (cropped primary photo if crop exists, else thumbnail)
     m = pathname.match(/^\/api\/persons\/(\d+)\/avatar$/);
     if (m && method === 'GET') {
+      if (role === 'public') {
+        const rl = publicApiLimiter.check(`pub:${clientIp}`);
+        if (!rl.allowed) {
+          return sendError(res, 429, 'Rate limit exceeded', { headers: { 'Retry-After': String(rl.retryAfterSec) } });
+        }
+      }
       const personId = Number(m[1]);
       const rawSize = urlObj.searchParams.get('size');
-      const size = rawSize === null ? 256 : Math.round(Number(rawSize));
-      if (!Number.isFinite(size) || size < 32 || size > 1024) {
-        return sendError(res, 400, 'Invalid size (expected 32..1024)');
+      const size = rawSize === null ? 256 : Number(rawSize);
+      if (!ALLOWED_CROP_SIZES.has(size)) {
+        return sendError(res, 400, 'Invalid size (allowed: 96, 160, 256, 512)');
       }
-      const row = db.prepare(`
-        SELECT m.*, pmc.crop_x, pmc.crop_y, pmc.crop_w, pmc.crop_h
-        FROM persons p
-        LEFT JOIN media m ON m.id = COALESCE(
-          p.profile_media_id,
-          (SELECT pm2.media_id FROM person_media pm2 JOIN media m2 ON m2.id = pm2.media_id
-           WHERE pm2.person_id = p.id AND m2.media_type = 'photo'
-           ORDER BY pm2.is_primary DESC, pm2.sort_order ASC, pm2.media_id ASC LIMIT 1)
-        )
-        LEFT JOIN person_media pmc ON pmc.person_id = p.id AND pmc.media_id = m.id
-        WHERE p.id = ?
-      `).get(personId);
+
+      let row = null;
+      if (role === 'public') {
+        const { snap } = getPrivacySnap();
+        if (!snap.publicPersonIds.has(personId)) {
+          return sendError(res, 404, 'Avatar not found');
+        }
+        const pRow = db.prepare('SELECT profile_media_id FROM persons WHERE id = ?').get(personId);
+        if (!pRow) return sendError(res, 404, 'Avatar not found');
+        const picked = pickPublicPrimaryMediaForPerson(personId, pRow.profile_media_id, snap);
+        if (!picked) return sendError(res, 404, 'Avatar not found');
+        const mRow = db.prepare('SELECT * FROM media WHERE id = ?').get(picked.id);
+        if (!mRow) return sendError(res, 404, 'Avatar not found');
+        row = { ...mRow, crop_x: picked.crop_x, crop_y: picked.crop_y, crop_w: picked.crop_w, crop_h: picked.crop_h };
+      } else {
+        row = db.prepare(`
+          SELECT m.*, pmc.crop_x, pmc.crop_y, pmc.crop_w, pmc.crop_h
+          FROM persons p
+          LEFT JOIN media m ON m.id = COALESCE(
+            p.profile_media_id,
+            (SELECT pm2.media_id FROM person_media pm2 JOIN media m2 ON m2.id = pm2.media_id
+             WHERE pm2.person_id = p.id AND m2.media_type = 'photo'
+             ORDER BY pm2.is_primary DESC, pm2.sort_order ASC, pm2.media_id ASC LIMIT 1)
+          )
+          LEFT JOIN person_media pmc ON pmc.person_id = p.id AND pmc.media_id = m.id
+          WHERE p.id = ?
+        `).get(personId);
+      }
+
       if (!row || !row.id) return sendError(res, 404, 'Avatar not found');
+      applySecurityHeaders(req, res, { isMedia: true });
       if (hasValidCrop(row)) {
         const cw = Math.min(Number(row.crop_w), 1 - Number(row.crop_x));
         const ch = Math.min(Number(row.crop_h), 1 - Number(row.crop_y));
         const cachePath = await renderCropCached(row, Number(row.crop_x), Number(row.crop_y), cw, ch, size);
-        return serveFile(res, cachePath, 'no-cache');
+        return serveFile(res, cachePath, mediaCacheControl, { Vary: 'Cookie, Authorization' });
       }
       const thumbAbs = safeResolve(THUMBS_DIR, row.thumb_path || row.file_path);
-      if (thumbAbs && fs.existsSync(thumbAbs)) return serveFile(res, thumbAbs, 'no-cache');
+      if (thumbAbs && fs.existsSync(thumbAbs)) return serveFile(res, thumbAbs, mediaCacheControl, { Vary: 'Cookie, Authorization' });
       const mediaAbs = safeResolve(MEDIA_DIR, row.file_path);
-      if (mediaAbs && fs.existsSync(mediaAbs)) return serveFile(res, mediaAbs, 'no-cache');
-      return sendError(res, 404, 'Avatar file missing');
+      if (mediaAbs && fs.existsSync(mediaAbs)) return serveFile(res, mediaAbs, mediaCacheControl, { Vary: 'Cookie, Authorization' });
+      return sendError(res, 404, 'Avatar not found');
     }
 
     // Update person_media link (non-destructive crop coords, role, caption, is_primary)
@@ -1830,7 +2797,8 @@ const server = http.createServer(async (req, res) => {
     // Get / Update / Permanently Delete media item
     m = pathname.match(/^\/api\/media\/(\d+)$/);
     if (m && method === 'GET') {
-      const detail = getMediaDetail(Number(m[1]));
+      const snap = role === 'public' ? getPrivacySnap().snap : null;
+      const detail = getMediaDetail(Number(m[1]), role, snap);
       if (!detail) return sendError(res, 404, 'Media not found');
       return sendJson(res, 200, detail);
     }
@@ -1849,15 +2817,23 @@ const server = http.createServer(async (req, res) => {
       try {
         const sets = [];
         const vals = [];
-        for (const k of ['title', 'caption', 'date_taken', 'place', 'source_url']) {
+        for (const k of ['title', 'caption', 'date_taken', 'place']) {
           if (k in b) {
             sets.push(`${k} = ?`);
             vals.push(String(b[k] ?? '').trim());
           }
         }
+        if ('source_url' in b) {
+          sets.push('source_url = ?');
+          vals.push(validateHttpUrl(b.source_url, 'source_url'));
+        }
         if ('media_type' in b && validMediaTypes.includes(b.media_type)) {
           sets.push('media_type = ?');
           vals.push(b.media_type);
+        }
+        if ('is_public' in b) {
+          sets.push('is_public = ?');
+          vals.push(normalizeTriStatePublic(b.is_public));
         }
         if (sets.length) {
           vals.push(mediaId);
@@ -1958,6 +2934,13 @@ const server = http.createServer(async (req, res) => {
 
     // Tag person on media
     m = pathname.match(/^\/api\/media\/(\d+)\/tags$/);
+    if (m && method === 'GET') {
+      const mediaId = Number(m[1]);
+      const snap = role === 'public' ? getPrivacySnap().snap : null;
+      const detail = getMediaDetail(mediaId, role, snap);
+      if (!detail) return sendError(res, 404, 'Media not found');
+      return sendJson(res, 200, { media_id: mediaId, tagged_persons: detail.tagged_persons });
+    }
     if (m && method === 'POST') {
       const mediaId = Number(m[1]);
       if (!db.prepare('SELECT id FROM media WHERE id = ?').get(mediaId)) {
@@ -2016,43 +2999,100 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, media: getMediaDetail(mediaId) });
     }
 
-    // Add evidence (URL and/or local file copy) to person
+    // Add evidence to person (with optional media upload)
     m = pathname.match(/^\/api\/persons\/(\d+)\/evidence$/);
     if (m && method === 'POST') {
       const personId = Number(m[1]);
       if (!db.prepare('SELECT id FROM persons WHERE id = ?').get(personId)) {
         return sendError(res, 404, 'Person not found');
       }
-      const b = await readJsonBody(req);
-      let mediaId = b.media_id ? Number(b.media_id) : null;
-      if (!mediaId && b.file_base64) {
+      const b = await readJsonBody(req, MAX_UPLOAD_BODY_BYTES);
+      const cleanUrl = validateHttpUrl(b.url, 'url');
+      let mediaId = b.media_id || null;
+      if (b.file_base64) {
         const mediaRow = await saveBase64Media({
           file_base64: b.file_base64,
-          filename: b.filename || 'evidence',
-          title: b.title || b.filename || 'Evidence copy',
+          filename: b.filename || 'evidence.bin',
+          title: b.title || b.filename || 'Evidence document',
           media_type: 'document',
-          source_url: b.url || '',
         });
         mediaId = mediaRow.id;
       }
-      const title = (b.title || b.repository || b.url || b.filename || 'Untitled evidence').trim();
+      const title = (b.title || b.repository || cleanUrl || b.filename || 'Untitled evidence').trim();
       const validTypes = ['civil_record', 'church_record', 'census', 'newspaper', 'grave', 'photo', 'website', 'tree_reference', 'oral', 'document', 'record', 'other'];
       const evType = validTypes.includes(b.evidence_type) ? b.evidence_type : 'record';
       const conf = ['high', 'medium', 'low', 'unverified'].includes(b.confidence) ? b.confidence : 'medium';
+      const evIsPublic = normalizeTriStatePublic(b.is_public);
 
-      const evInfo = db.prepare(`
-        INSERT INTO evidence (title, evidence_type, repository, citation, url, media_id, event_date, transcription, notes, confidence)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
-        title, evType, b.repository || '', b.citation || '', b.url || '',
-        mediaId, b.event_date || '', b.transcription || '', b.notes || '', conf
-      );
-      db.prepare(`
-        INSERT OR IGNORE INTO person_evidence (person_id, evidence_id, event_id, claim, notes)
-        VALUES (?, ?, ?, ?, ?)
-      `).run(personId, evInfo.lastInsertRowid, b.event_id || null, b.claim || '', b.link_notes || '');
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const evInfo = db.prepare(`
+          INSERT INTO evidence (title, evidence_type, repository, citation, url, media_id, event_date, transcription, notes, confidence, is_public)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          title, evType, b.repository || '', b.citation || '', cleanUrl,
+          mediaId, b.event_date || '', b.transcription || '', b.notes || '', conf, evIsPublic
+        );
+        db.prepare(`
+          INSERT OR IGNORE INTO person_evidence (person_id, evidence_id, event_id, claim, notes)
+          VALUES (?, ?, ?, ?, ?)
+        `).run(personId, evInfo.lastInsertRowid, b.event_id || null, b.claim || '', b.link_notes || '');
+        db.exec('COMMIT');
+      } catch (err) {
+        try { db.exec('ROLLBACK'); } catch {}
+        throw err;
+      }
 
       return sendJson(res, 201, getPersonDetail(personId));
+    }
+
+    // Update evidence item (including Admin is_public toggle)
+    m = pathname.match(/^\/api\/evidence\/(\d+)$/);
+    if (m && method === 'PATCH') {
+      const evId = Number(m[1]);
+      if (!db.prepare('SELECT id FROM evidence WHERE id = ?').get(evId)) {
+        return sendError(res, 404, 'Evidence not found');
+      }
+      const b = await readJsonBody(req);
+      const validTypes = ['civil_record', 'church_record', 'census', 'newspaper', 'grave', 'photo', 'website', 'tree_reference', 'oral', 'document', 'record', 'other'];
+      const validConfs = ['high', 'medium', 'low', 'unverified'];
+      const sets = [];
+      const vals = [];
+      for (const k of ['title', 'repository', 'citation', 'event_date', 'transcription', 'notes']) {
+        if (k in b) {
+          sets.push(`${k} = ?`);
+          vals.push(String(b[k] ?? '').trim());
+        }
+      }
+      if ('url' in b) {
+        sets.push('url = ?');
+        vals.push(validateHttpUrl(b.url, 'url'));
+      }
+      if ('evidence_type' in b && validTypes.includes(b.evidence_type)) {
+        sets.push('evidence_type = ?');
+        vals.push(b.evidence_type);
+      }
+      if ('confidence' in b && validConfs.includes(b.confidence)) {
+        sets.push('confidence = ?');
+        vals.push(b.confidence);
+      }
+      if ('is_public' in b) {
+        sets.push('is_public = ?');
+        vals.push(normalizeTriStatePublic(b.is_public));
+      }
+      if (sets.length) {
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          vals.push(evId);
+          db.prepare(`UPDATE evidence SET ${sets.join(', ')} WHERE id = ?`).run(...vals);
+          db.exec('COMMIT');
+        } catch (err) {
+          try { db.exec('ROLLBACK'); } catch {}
+          throw err;
+        }
+      }
+      const updated = db.prepare('SELECT * FROM evidence WHERE id = ?').get(evId);
+      return sendJson(res, 200, { ok: true, evidence: updated });
     }
 
     // Delete evidence link
@@ -2152,6 +3192,7 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
+      const isPublicRemark = ('is_public' in b) ? (b.is_public ? 1 : 0) : 1;
       let insertedId;
       db.exec('BEGIN IMMEDIATE');
       try {
@@ -2162,9 +3203,9 @@ const server = http.createServer(async (req, res) => {
           throw Object.assign(new Error('Evidence record not found'), { status: 400 });
         }
         const info = db.prepare(`
-          INSERT INTO person_remarks (person_id, title, body, category, source_label, source_url, evidence_id, sort_order)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(personId, title, body, category, sourceLabel, sourceUrl, evidenceId, sortOrder);
+          INSERT INTO person_remarks (person_id, title, body, category, source_label, source_url, evidence_id, sort_order, is_public)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(personId, title, body, category, sourceLabel, sourceUrl, evidenceId, sortOrder, isPublicRemark);
         insertedId = Number(info.lastInsertRowid);
         db.exec('COMMIT');
       } catch (err) {
@@ -2235,6 +3276,10 @@ const server = http.createServer(async (req, res) => {
         sets.push('sort_order = ?');
         vals.push(so);
       }
+      if ('is_public' in b) {
+        sets.push('is_public = ?');
+        vals.push(b.is_public ? 1 : 0);
+      }
 
       let personId;
       db.exec('BEGIN IMMEDIATE');
@@ -2298,23 +3343,26 @@ const server = http.createServer(async (req, res) => {
 
     sendError(res, 404, 'Not found');
   } catch (err) {
-    const status = err.status || 500;
+    const status = Number(err.status) || 500;
     console.error(`[${new Date().toISOString()}] ${req.method} ${req.url} -> ${status}:`, err.message);
-    sendError(res, status, err.message || 'Internal server error');
+    const safeMessage = status >= 500 ? 'Internal server error' : (err.message || 'Request failed');
+    sendError(res, status, safeMessage, { code: err.code, headers: err.headers || {} });
   }
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`Family Tree server listening on http://${HOST}:${PORT} (DB: ${DB_PATH})`);
+  console.log(`Maartens Archief server listening on http://${HOST}:${PORT}`);
 });
 
 function shutdown(sig) {
   console.log(`Received ${sig}, shutting down cleanly...`);
   server.close(() => {
+    try { auth.close(); } catch {}
     try { db.close(); } catch {}
     process.exit(0);
   });
   setTimeout(() => {
+    try { auth.close(); } catch {}
     try { db.close(); } catch {}
     process.exit(0);
   }, 5000).unref();

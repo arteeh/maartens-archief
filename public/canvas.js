@@ -195,6 +195,7 @@ export class TreeCanvas {
     this.hoveredBadge = null; // { node, dir: 'up'|'down' }
     this.hoveredPlus = null;  // node whose '+' quick-add button is hovered
     this.quickAddNodeKey = null; // node key with open quick-add radial overlay
+    this.allowEdit = false;
     this.lineage = { ancestors: new Set(), descendants: new Set(), immediate: new Set() };
     this.showMinimap = true;
     this.showGenGuides = true;
@@ -244,6 +245,15 @@ export class TreeCanvas {
   setSelection(selectedId, lineage) {
     this.selectedId = selectedId;
     if (lineage) this.lineage = lineage;
+    this.requestRender();
+  }
+
+  setAllowEdit(flag) {
+    this.allowEdit = !!flag;
+    if (!this.allowEdit) {
+      this.quickAddNodeKey = null;
+      this.hoveredPlus = null;
+    }
     this.requestRender();
   }
 
@@ -323,6 +333,7 @@ export class TreeCanvas {
   }
 
   _shouldShowPlus(n) {
+    if (!this.allowEdit) return false;
     if (this.cam.scale < 0.40) return false;
     return n.personId === this.focusId ||
       n.personId === this.selectedId ||

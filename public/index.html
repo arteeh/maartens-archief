@@ -49,6 +49,7 @@
           <span class="brand-mark">❖</span>
           <span class="brand-name" data-i18n="app.brand">Maartens Archief</span>
         </button>
+        <span id="public-badge" class="public-badge hidden" data-i18n="toolbar.public_badge" data-i18n-title="toolbar.public_badge_title" title="Public archive view">Public Archive</span>
         <span id="stats-pill" class="stats-pill" data-i18n="app.loading">Loading…</span>
       </div>
 
@@ -103,6 +104,33 @@
             <button id="btn-theme" class="icon-btn" title="Toggle light/dark theme" data-i18n-title="toolbar.theme_title">◐</button>
           </div>
         </div>
+
+        <div class="topbar-group auth-group" id="auth-controls-group">
+          <span class="mobile-section-label" data-i18n="toolbar.account_label">Account &amp; Privacy</span>
+          <div class="auth-controls-row">
+            <label class="branch-jump-wrap hidden" id="branch-jump-wrap" data-i18n-title="toolbar.branch_title" title="Jump to a historical family branch">
+              <select id="branch-select" aria-label="Branches" data-i18n-aria="toolbar.branch_label"></select>
+            </label>
+            <button type="button" id="btn-privacy-info" class="btn-privacy hidden" data-i18n-title="toolbar.privacy_title" title="Privacy & Dutch AVG/GDPR notice">
+              <span aria-hidden="true">🛡</span>
+              <span class="btn-privacy-text" data-i18n="toolbar.privacy_btn">Privacy (AVG)</span>
+            </button>
+            <button type="button" id="btn-sign-in" class="btn-sign-in hidden" data-i18n="toolbar.sign_in" data-i18n-title="toolbar.sign_in_title" title="Sign in">Sign in</button>
+            <div class="user-menu-wrap hidden" id="user-menu-wrap">
+              <button type="button" id="btn-user-menu" class="user-chip-btn" aria-expanded="false" aria-haspopup="menu">
+                <span class="user-chip-name" id="user-chip-name"></span>
+                <span class="user-chip-role" id="user-chip-role"></span>
+                <span class="user-chip-caret" aria-hidden="true">▾</span>
+              </button>
+              <div class="user-dropdown hidden" id="user-dropdown" role="menu">
+                <button type="button" class="user-dropdown-item hidden" id="menu-admin-btn" role="menuitem">⚙ <span data-i18n="auth.admin_panel">Admin &amp; Privacy</span></button>
+                <button type="button" class="user-dropdown-item" id="menu-change-pw-btn" role="menuitem">🔑 <span data-i18n="auth.change_password">Change password</span></button>
+                <div class="user-dropdown-sep"></div>
+                <button type="button" class="user-dropdown-item user-dropdown-danger" id="menu-logout-btn" role="menuitem">↪ <span data-i18n="auth.sign_out">Sign out</span></button>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     </header>
     <div id="mobile-menu-backdrop" class="mobile-menu-backdrop hidden" aria-hidden="true"></div>
@@ -112,6 +140,7 @@
       <span class="focus-label" data-i18n="focus.label">Focus:</span>
       <strong id="focus-name">—</strong>
       <span id="visible-count" class="visible-count"></span>
+      <button type="button" id="focus-privacy-pill" class="focus-privacy-pill hidden" data-i18n="toolbar.public_badge" data-i18n-title="toolbar.privacy_title">Public Archive</button>
     </div>
 
     <!-- Bottom-Left Canvas Controls -->

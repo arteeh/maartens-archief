@@ -1,4 +1,5 @@
 import { t } from './i18n.js';
+import { apiFetch } from './auth-admin.js';
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({
@@ -381,7 +382,7 @@ export function openCropEditorModal({
         crop_h: Number(box.h.toFixed(6)),
       };
       if (setPrimChk.checked) payload.is_primary = true;
-      const res = await fetch(`/api/persons/${selectedPersonId}/media/${media.id}`, {
+      const res = await apiFetch(`/api/persons/${selectedPersonId}/media/${media.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -403,7 +404,7 @@ export function openCropEditorModal({
     if (!selectedPersonId) return;
     clearBtn.disabled = true;
     try {
-      const res = await fetch(`/api/persons/${selectedPersonId}/media/${media.id}`, {
+      const res = await apiFetch(`/api/persons/${selectedPersonId}/media/${media.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ clear_crop: true }),

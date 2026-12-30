@@ -96,6 +96,7 @@ CREATE TABLE IF NOT EXISTS media (
     width            INTEGER,
     height           INTEGER,
     file_size        INTEGER,
+    is_public        INTEGER DEFAULT NULL CHECK (is_public IN (0, 1)),
     created_at       TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -125,6 +126,7 @@ CREATE TABLE IF NOT EXISTS evidence (
     transcription    TEXT NOT NULL DEFAULT '',
     notes            TEXT NOT NULL DEFAULT '',
     confidence       TEXT NOT NULL DEFAULT 'medium' CHECK (confidence IN ('high', 'medium', 'low', 'unverified')),
+    is_public        INTEGER DEFAULT NULL CHECK (is_public IN (0, 1)),
     created_at       TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at       TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -149,6 +151,7 @@ CREATE TABLE IF NOT EXISTS person_remarks (
     source_url   TEXT NOT NULL DEFAULT '',
     evidence_id  INTEGER REFERENCES evidence(id) ON DELETE SET NULL,
     sort_order   INTEGER NOT NULL DEFAULT 0,
+    is_public    INTEGER NOT NULL DEFAULT 1 CHECK (is_public IN (0, 1)),
     created_at   TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
 );
