@@ -108,6 +108,11 @@
             </div>
           </div>
 
+          <button type="button" id="btn-connect" class="btn-connect" data-i18n-title="connect.btn_title" title="Compare 2 or more people and visualize how they connect">
+            <span class="btn-connect-icon" aria-hidden="true">⇄</span>
+            <span class="btn-connect-label" data-i18n="connect.btn">Connect</span>
+          </button>
+
           <label class="depth-control" id="depth-wrap" title="Generations shown" data-i18n-title="toolbar.gen_title">
             <span class="depth-label-short" data-i18n="toolbar.gen_label">Gen</span>
             <span class="depth-label-full" data-i18n="toolbar.generations_label">Generations</span>
@@ -171,6 +176,58 @@
       <button type="button" id="focus-privacy-pill" class="focus-privacy-pill hidden" data-i18n="toolbar.public_badge" data-i18n-title="toolbar.privacy_title">Public Archive</button>
     </div>
 
+    <!-- Multi-Person Compare / Connect Pill Bar -->
+    <div id="compare-bar" class="compare-bar hidden" role="region" aria-label="Compare people">
+      <div class="compare-bar-row compare-people-row">
+        <span class="compare-bar-kicker" data-i18n="connect.bar_label">Comparing:</span>
+        <div id="compare-chips" class="compare-chips"></div>
+        <div class="compare-add-wrap" id="compare-add-wrap">
+          <button type="button" id="btn-compare-add" class="compare-add-btn" data-i18n="connect.add_person" data-i18n-title="connect.add_person_title">+ Add</button>
+          <div id="compare-picker" class="compare-picker hidden" role="dialog" aria-label="Add person to compare">
+            <div class="compare-picker-input-wrap">
+              <span class="compare-picker-icon" aria-hidden="true">⌕</span>
+              <input id="compare-picker-input" type="search" autocomplete="off" placeholder="Search person to connect…" data-i18n-placeholder="connect.picker_placeholder">
+              <button type="button" id="compare-picker-close" class="icon-btn-sm" title="Close" data-i18n-title="common.close">✕</button>
+            </div>
+            <div id="compare-picker-results" class="compare-picker-results"></div>
+          </div>
+        </div>
+        <button type="button" id="btn-compare-done" class="compare-done-btn" data-i18n="connect.done" data-i18n-title="connect.done_title">Done</button>
+      </div>
+      <div class="compare-bar-row compare-controls-row hidden" id="compare-controls-row">
+        <div class="compare-ctrl-group">
+          <div class="compare-seg" id="compare-layer-seg" role="group" aria-label="Path highlight layers">
+            <button type="button" class="compare-seg-btn active" data-layer="both" data-i18n="connect.layer_both">Both</button>
+            <button type="button" class="compare-seg-btn" data-layer="shortest" data-i18n="connect.layer_shortest">Shortest</button>
+            <button type="button" class="compare-seg-btn" data-layer="blood" data-i18n="connect.layer_blood">Blood</button>
+          </div>
+          <div class="compare-seg" id="compare-scope-seg" role="group" aria-label="Tree scope">
+            <button type="button" class="compare-seg-btn active" data-scope="merged" data-i18n="connect.scope_merged">Merged Trees</button>
+            <button type="button" class="compare-seg-btn" data-scope="path" data-i18n="connect.scope_path_only">Path Only</button>
+          </div>
+        </div>
+        <button type="button" id="btn-compare-panel-toggle" class="compare-panel-toggle-btn" data-i18n-title="connect.drawer_toggle_title">
+          <span aria-hidden="true">⇄</span>
+          <span id="compare-panel-toggle-label" data-i18n="connect.drawer_title">Connections</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Collapsible Connection Analysis Drawer -->
+    <aside id="connection-drawer" class="connection-drawer hidden" aria-label="Connections">
+      <div class="conn-drawer-head" id="conn-drawer-head">
+        <div class="conn-drawer-head-left">
+          <span class="conn-drawer-icon" aria-hidden="true">⇄</span>
+          <div class="conn-drawer-titles">
+            <strong id="conn-drawer-title" data-i18n="connect.drawer_title">Connections</strong>
+            <span id="conn-drawer-subtitle" class="conn-drawer-subtitle"></span>
+          </div>
+        </div>
+        <button type="button" id="btn-conn-drawer-collapse" class="icon-btn-sm" data-i18n-title="connect.drawer_toggle_title" title="Toggle connection details">▾</button>
+      </div>
+      <div id="conn-drawer-body" class="conn-drawer-body"></div>
+    </aside>
+
     <!-- Bottom-Left Canvas Controls -->
     <div class="canvas-controls" id="canvas-controls">
       <button id="btn-zoom-in" class="ctrl-btn" title="Zoom in (+)" data-i18n-title="toolbar.zoom_in_title">+</button>
@@ -191,6 +248,7 @@
         </div>
         <div class="inspector-top-actions">
           <button id="insp-focus-btn" class="btn-sm btn-primary" title="Re-center tree on this person" data-i18n-title="inspector.focus_here_title">🎯 <span data-i18n="toolbar.mode_hourglass">Focus</span></button>
+          <button id="insp-connect-btn" class="btn-sm" title="Compare this person with someone else" data-i18n-title="connect.with_btn_title">⇄ <span data-i18n="connect.with_btn">Connect</span></button>
           <button id="insp-add-btn" class="btn-sm" title="Add parent, sibling, partner, or child" data-i18n="inspector.add_relative" data-i18n-title="inspector.add_relative_title">+ Relative</button>
           <button id="insp-edit-btn" class="btn-sm" title="Edit person details" data-i18n="common.edit" data-i18n-title="inspector.edit_title">Edit</button>
           <button id="insp-close-btn-desktop" class="icon-btn-sm insp-close-desktop" title="Close (Esc)" data-i18n-title="inspector.close_title">✕</button>

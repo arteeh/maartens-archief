@@ -70,6 +70,20 @@ const THEMES = {
         { even: '#f5e4e8', odd: '#faeef1', stroke: '#dec0c8', accent: '#b96578' }, // Maternal-Maternal (soft-rose)
       ],
     },
+    connect: {
+      focusPalette: ['#2f6f6d', '#3a6ea5', '#7d4d96', '#b85d3b', '#4d7c4a', '#5b6c7d'],
+      shortest: '#d47a14',
+      shortestGlow: 'rgba(212, 122, 20, 0.24)',
+      blood: '#bd2c4e',
+      bloodGlow: 'rgba(189, 44, 78, 0.22)',
+      bloodSecondary: 'rgba(189, 44, 78, 0.46)',
+      lcaBg: '#fff4d6',
+      lcaBorder: '#c9881d',
+      lcaText: '#854f07',
+      lcaSharedBorder: '#bd2c4e',
+      stepBg: '#d47a14',
+      stepText: '#ffffff',
+    },
   },
   dark: {
     bg: '#14171c',
@@ -138,6 +152,20 @@ const THEMES = {
         { even: '#2f2718', odd: '#392f1d', stroke: '#55462b', accent: '#e0a34d' }, // Maternal-Paternal (warm-ochre)
         { even: '#311e26', odd: '#3c252f', stroke: '#5a3847', accent: '#de8298' }, // Maternal-Maternal (soft-rose)
       ],
+    },
+    connect: {
+      focusPalette: ['#43a89f', '#64a2e8', '#b886d8', '#e58e69', '#7ec178', '#8ea6be'],
+      shortest: '#f5a638',
+      shortestGlow: 'rgba(245, 166, 56, 0.28)',
+      blood: '#f46585',
+      bloodGlow: 'rgba(244, 101, 133, 0.26)',
+      bloodSecondary: 'rgba(244, 101, 133, 0.48)',
+      lcaBg: '#3a2b12',
+      lcaBorder: '#e5a63a',
+      lcaText: '#ffd784',
+      lcaSharedBorder: '#f46585',
+      stepBg: '#f5a638',
+      stepText: '#14171c',
     },
   },
 };
@@ -318,6 +346,7 @@ export class TreeCanvas {
     this.lineage = { ancestors: new Set(), descendants: new Set(), immediate: new Set() };
     this.showMinimap = true;
     this.showGenGuides = true;
+    this.connectLayer = 'both'; // 'both' | 'shortest' | 'blood'
 
     this.cam = { x: 0, y: 0, scale: 0.92 };
     this.anim = null;
@@ -365,6 +394,11 @@ export class TreeCanvas {
   setSelection(selectedId, lineage) {
     this.selectedId = selectedId;
     if (lineage) this.lineage = lineage;
+    this.requestRender();
+  }
+
+  setConnectLayer(layer) {
+    this.connectLayer = (layer === 'shortest' || layer === 'blood') ? layer : 'both';
     this.requestRender();
   }
 
@@ -434,6 +468,25 @@ export class TreeCanvas {
       if (r.height > 0) {
         genTop = Math.max(genTop, Math.ceil(r.bottom) + 14);
         if (isNarrow) top = Math.max(top, Math.ceil(r.bottom) + 10);
+      }
+    }
+    const compareBar = document.getElementById('compare-bar');
+    if (compareBar && !compareBar.classList.contains('hidden')) {
+      const r = compareBar.getBoundingClientRect();
+      if (r.height > 0) {
+        top = Math.max(top, Math.ceil(r.bottom) + 10);
+        genTop = Math.max(genTop, Math.ceil(r.bottom) + 14);
+      }
+    }
+    const connDrawer = document.getElementById('connection-drawer');
+    if (connDrawer && !connDrawer.classList.contains('hidden')) {
+      const r = connDrawer.getBoundingClientRect();
+      if (isNarrow) {
+        if (r.height > 0 && r.top > 0) {
+          bottom = Math.max(bottom, Math.ceil(this.height - r.top) + 10);
+        }
+      } else if (!connDrawer.classList.contains('collapsed') && r.width > 0 && r.right > 0) {
+        left = Math.max(left, Math.ceil(r.right) + 12);
       }
     }
     const ctrl = document.getElementById('canvas-controls');
@@ -1067,6 +1120,8 @@ export class TreeCanvas {
       return pid === activeId || ancSet.has(pid) || descSet.has(pid);
     };
 
+    const isMergedMode = this.layout.mode === 'merged' && !!this.layout.connectionOverlay;
+
     // 4. Child / Parent-to-Child Connectors (vertical, horizontal rounded, and compass bridge)
     const lineWidth = Math.max(1.3, Math.min(2.2, 1.6 / Math.sqrt(Math.max(0.25, cam.scale))));
     for (const e of this.layout.childEdges) {
@@ -1095,9 +1150,9 @@ export class TreeCanvas {
       const anyChildAnc = e.children.some(c => c.childId === activeId || ancSet.has(c.childId));
       const anyChildDesc = e.children.some(c => descSet.has(c.childId));
 
-      let stroke = T.edge;
+      let stroke = isMergedMode ? T.edgeDim : T.edge;
       let widthMul = 1;
-      if (hasLineageHighlight) {
+      if (hasLineageHighlight && !isMergedMode) {
         if (parentInAnc && anyChildAnc) {
           stroke = T.edgeHighlightAnc;
           widthMul = 1.65;
@@ -1114,6 +1169,16 @@ export class TreeCanvas {
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.setLineDash([]);
+
+      if (e.waypoints && e.waypoints.length >= 2) {
+        const nonBio = e.children.length === 1 && e.children[0].relationship && e.children[0].relationship !== 'biological';
+        if (nonBio) ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        traceRoundedPolyline(ctx, e.waypoints, 10);
+        ctx.stroke();
+        if (nonBio) ctx.setLineDash([]);
+        continue;
+      }
 
       const busY = e.busY ?? ((e.topY + e.bottomY) / 2);
 
@@ -1177,22 +1242,24 @@ export class TreeCanvas {
       }
 
       const minX = Math.min(m.x1, m.x2), maxX = Math.max(m.x1, m.x2);
-      const minY = m.crossGen ? Math.min(m.y1, m.y2) : m.y - 20;
-      const maxY = m.crossGen ? Math.max(m.y1, m.y2) : m.y + 20;
+      const minY = m.crossGen ? Math.min(m.y1, m.y2) : (m.arched ? Math.min(m.y1, m.archY) : m.y - 20);
+      const maxY = m.crossGen ? Math.max(m.y1, m.y2) : (m.arched ? Math.max(m.y1, m.archY) + 10 : m.y + 20);
       if (maxX < viewLeft || minX > viewRight || maxY < viewTop || minY > viewBottom) continue;
 
-      const isHi = hasLineageHighlight && (isHighlightedPerson(m.p1Id) || isHighlightedPerson(m.p2Id));
+      const isHi = !isMergedMode && hasLineageHighlight && (isHighlightedPerson(m.p1Id) || isHighlightedPerson(m.p2Id));
       ctx.save();
       ctx.strokeStyle = isHi
         ? ((ancSet.has(m.p1Id) || ancSet.has(m.p2Id)) ? T.edgeHighlightAnc : T.edgeHighlightDesc)
-        : (hasLineageHighlight ? T.edgeDim : T.edgeMarriage);
+        : ((hasLineageHighlight || isMergedMode) ? T.edgeDim : T.edgeMarriage);
       ctx.lineWidth = (isHi ? 2.6 : 2.0);
       if (m.relationType === 'divorced') {
         ctx.setLineDash([5, 4]);
       }
 
       ctx.beginPath();
-      if (m.crossGen) {
+      if (m.arched) {
+        traceRoundedPolyline(ctx, [[m.x1, m.y1], [m.x1, m.archY], [m.x2, m.archY], [m.x2, m.y2]], 9);
+      } else if (m.crossGen) {
         ctx.moveTo(m.x1, m.y1);
         const midY = (m.y1 + m.y2) / 2;
         ctx.bezierCurveTo(m.x1, midY, m.x2, midY, m.x2, m.y2);
@@ -1211,9 +1278,14 @@ export class TreeCanvas {
       ctx.stroke();
       ctx.restore();
 
-      if (!m.crossGen && !m.isLong && cam.scale >= 0.58 && (m.marriageYear || m.relationType === 'divorced')) {
+      if (!m.crossGen && !m.isLong && !m.arched && cam.scale >= 0.58 && (m.marriageYear || m.relationType === 'divorced')) {
         this._drawMarriageYearPill(ctx, (m.x1 + m.x2) / 2, m.y - 12, m, T);
       }
+    }
+
+    // 5a. Merged-Mode Connection Path Overlays (Blood Ancestor Path + Shortest Path)
+    if (isMergedMode) {
+      this._drawConnectionOverlay(ctx, this.layout.connectionOverlay, T, lineWidth);
     }
 
     // 5b. Subtle directional section labels (world space, e.g. ← Paternal, Maternal →, ↑ Siblings, ↓ Descendants)
@@ -1844,6 +1916,120 @@ export class TreeCanvas {
     ctx.restore();
   }
 
+  _polylineMidpoint(pts) {
+    if (!pts || pts.length < 2) return null;
+    let total = 0;
+    const lens = [];
+    for (let i = 1; i < pts.length; i++) {
+      const d = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+      lens.push(d);
+      total += d;
+    }
+    if (total <= 0) return pts[0];
+    let target = total * 0.5;
+    for (let i = 0; i < lens.length; i++) {
+      if (target <= lens[i] || i === lens.length - 1) {
+        const t = lens[i] > 0 ? target / lens[i] : 0;
+        return [
+          pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t,
+          pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t,
+        ];
+      }
+      target -= lens[i];
+    }
+    return pts[0];
+  }
+
+  _drawConnectionOverlay(ctx, ov, T, lineWidth) {
+    if (!ov) return;
+    const CT = T.connect;
+    const showShortest = this.connectLayer === 'both' || this.connectLayer === 'shortest';
+    const showBlood = this.connectLayer === 'both' || this.connectLayer === 'blood';
+    const baseLw = Math.max(2.6, Math.min(4.2, lineWidth * 2.0));
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // 1. Direct Blood Ancestor path segments
+    if (showBlood && ov.bloodSegments?.length) {
+      for (const seg of ov.bloodSegments) {
+        if (seg.isClosest) continue;
+        ctx.save();
+        ctx.strokeStyle = CT.bloodSecondary;
+        ctx.lineWidth = baseLw * 0.72;
+        ctx.setLineDash([7, 5]);
+        ctx.beginPath();
+        traceRoundedPolyline(ctx, seg.pts, 10);
+        ctx.stroke();
+        ctx.restore();
+      }
+      for (const seg of ov.bloodSegments) {
+        if (!seg.isClosest) continue;
+        const isDual = seg.alsoShortest && showShortest;
+        ctx.save();
+        ctx.strokeStyle = CT.bloodGlow;
+        ctx.lineWidth = isDual ? baseLw * 3.0 : baseLw * 2.5;
+        ctx.beginPath();
+        traceRoundedPolyline(ctx, seg.pts, 10);
+        ctx.stroke();
+        ctx.strokeStyle = CT.blood;
+        ctx.lineWidth = isDual ? baseLw * 1.65 : baseLw * 1.05;
+        ctx.beginPath();
+        traceRoundedPolyline(ctx, seg.pts, 10);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // 2. Shortest Path segments (warm amber/gold; slim inner ribbon when dual-stroked on top of blood path!)
+    if (showShortest && ov.shortestSegments?.length) {
+      for (const seg of ov.shortestSegments) {
+        const isDual = seg.alsoBlood && showBlood;
+        ctx.save();
+        if (!isDual) {
+          ctx.strokeStyle = CT.shortestGlow;
+          ctx.lineWidth = baseLw * 2.7;
+          ctx.beginPath();
+          traceRoundedPolyline(ctx, seg.pts, 10);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = CT.shortest;
+        ctx.lineWidth = isDual ? Math.max(1.8, baseLw * 0.68) : (seg.isPrimaryPair ? baseLw * 1.15 : baseLw * 0.85);
+        if (!seg.isPrimaryPair && !isDual) ctx.setLineDash([8, 4]);
+        ctx.beginPath();
+        traceRoundedPolyline(ctx, seg.pts, 10);
+        ctx.stroke();
+        ctx.restore();
+
+        if (seg.isPrimaryPair && this.cam.scale >= 0.44) {
+          const mid = this._polylineMidpoint(seg.pts);
+          if (mid) {
+            ctx.save();
+            const r = seg.edgeType === 'partner' ? 7 : 4.2;
+            ctx.beginPath();
+            ctx.arc(mid[0], mid[1], r, 0, Math.PI * 2);
+            ctx.fillStyle = CT.stepBg;
+            ctx.fill();
+            ctx.strokeStyle = T.cardBg;
+            ctx.lineWidth = 1.6;
+            ctx.stroke();
+            if (seg.edgeType === 'partner') {
+              ctx.fillStyle = CT.stepText;
+              ctx.font = '700 9px Inter, system-ui, sans-serif';
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText('♥', mid[0], mid[1] + 0.5);
+            }
+            ctx.restore();
+          }
+        }
+      }
+    }
+
+    ctx.restore();
+  }
+
   _drawNode(ctx, n, p, T, lod, hasLineageHighlight) {
     const x = n.x - CARD_W / 2;
     const y = n.y - CARD_H / 2;
@@ -1853,25 +2039,59 @@ export class TreeCanvas {
     const isHovered = this.hoveredNode?.key === n.key;
     const isAnc = this.lineage.ancestors.has(p.id);
     const isDesc = this.lineage.descendants.has(p.id);
-    const isDimmed = !isQuickAdd && hasLineageHighlight && !isSelected && !isAnc && !isDesc && !this.lineage.immediate.has(p.id);
+    const isMergedMode = this.layout.mode === 'merged' && !!this.layout.connectionOverlay;
+    const showShortest = this.connectLayer === 'both' || this.connectLayer === 'shortest';
+    const showBlood = this.connectLayer === 'both' || this.connectLayer === 'blood';
+    const hasFocusBadge = isMergedMode && typeof n.focusIndex === 'number' && n.focusIndex >= 0;
+    const focusColor = hasFocusBadge ? T.connect.focusPalette[n.focusIndex % T.connect.focusPalette.length] : null;
+    const isActiveShort = isMergedMode && showShortest && !!n.onShortestPath;
+    const isActiveBlood = isMergedMode && showBlood && !!n.onBloodPath;
+    const isActiveLca = isMergedMode && showBlood && !!n.isLca;
+    const isKeyMergedNode = hasFocusBadge || isActiveShort || isActiveBlood || isActiveLca;
+
+    let isDimmed = false;
+    let dimAlpha = 0.42;
+    if (isMergedMode) {
+      if (!isQuickAdd && !isSelected && !isHovered && !isKeyMergedNode) {
+        isDimmed = true;
+        dimAlpha = hasLineageHighlight && (isAnc || isDesc || this.lineage.immediate.has(p.id)) ? 0.88 : 0.72;
+      }
+    } else {
+      isDimmed = !isQuickAdd && hasLineageHighlight && !isSelected && !isAnc && !isDesc && !this.lineage.immediate.has(p.id);
+    }
 
     const accent = p.sex === 'M' ? T.male : (p.sex === 'F' ? T.female : T.other);
 
     ctx.save();
-    if (isDimmed) ctx.globalAlpha = 0.42;
+    if (isDimmed) ctx.globalAlpha = dimAlpha;
 
     // LOD 0: Ultra-fast zoomed-out bird's-eye blocks
     if (lod === 0) {
-      ctx.fillStyle = isSelected ? T.cardBorderSelected : (isFocus ? T.cardBorderFocus : accent);
+      if (hasFocusBadge) ctx.fillStyle = focusColor;
+      else if (isActiveLca) ctx.fillStyle = T.connect.lcaBorder;
+      else if (isSelected) ctx.fillStyle = T.cardBorderSelected;
+      else if (isFocus) ctx.fillStyle = T.cardBorderFocus;
+      else ctx.fillStyle = accent;
       ctx.fillRect(x, y, CARD_W, CARD_H);
       ctx.restore();
       return;
     }
 
+    // Subtle outer halo ring for Focused people and Shared Ancestor (LCA) cards in merged mode
+    if (lod === 2 && (hasFocusBadge || isActiveLca)) {
+      ctx.save();
+      roundRectPath(ctx, x - 3.5, y - 3.5, CARD_W + 7, CARD_H + 7, 13);
+      ctx.strokeStyle = hasFocusBadge ? focusColor : (n.isSharedAllLca ? T.connect.lcaSharedBorder : T.connect.lcaBorder);
+      ctx.globalAlpha = (isDimmed ? dimAlpha : 1) * 0.28;
+      ctx.lineWidth = 4.5;
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // Card background & border
     if (lod === 2) {
       ctx.shadowColor = T.cardShadow;
-      ctx.shadowBlur = isHovered || isSelected ? 16 : 8;
+      ctx.shadowBlur = isHovered || isSelected || hasFocusBadge || isActiveLca ? 16 : 8;
       ctx.shadowOffsetY = isHovered ? 4 : 2;
     }
     roundRectPath(ctx, x, y, CARD_W, CARD_H, 10);
@@ -1884,7 +2104,12 @@ export class TreeCanvas {
     let borderColor = T.cardBorder;
     let borderW = 1.25;
     if (isQuickAdd) { borderColor = T.cardBorderFocus; borderW = 2.8; }
+    else if (hasFocusBadge) { borderColor = focusColor; borderW = isSelected ? 3.0 : 2.6; }
+    else if (isActiveLca) { borderColor = n.isSharedAllLca ? T.connect.lcaSharedBorder : T.connect.lcaBorder; borderW = isSelected ? 2.8 : 2.4; }
     else if (isSelected) { borderColor = T.cardBorderSelected; borderW = 2.4; }
+    else if (isActiveShort && isActiveBlood) { borderColor = T.connect.shortest; borderW = 2.0; }
+    else if (isActiveShort) { borderColor = T.connect.shortest; borderW = 1.9; }
+    else if (isActiveBlood) { borderColor = T.connect.blood; borderW = 1.8; }
     else if (isFocus) { borderColor = T.cardBorderFocus; borderW = 2.2; }
     else if (isHovered) { borderColor = T.cardBorderHover; borderW = 1.8; }
     else if (hasLineageHighlight && isAnc) { borderColor = T.edgeHighlightAnc; borderW = 1.6; }
@@ -1915,6 +2140,9 @@ export class TreeCanvas {
         ctx.fillStyle = T.textSecondary;
         ctx.font = '500 12px Inter, system-ui, -apple-system, sans-serif';
         ctx.fillText(life, x + 13, y + CARD_H * 0.68);
+      }
+      if (hasFocusBadge || isActiveLca) {
+        this._drawMergedCardBadges(ctx, n, x, y, focusColor, isActiveLca, T, true);
       }
       ctx.restore();
       return;
@@ -2040,6 +2268,11 @@ export class TreeCanvas {
       this._drawExpandPill(ctx, bp.x, bp.y, `${bp.arrow} ${n.hiddenDown}`, isHov, T);
     }
 
+    // Merged-mode Focus (#1, #2...) and Common Ancestor Crown badges
+    if (hasFocusBadge || isActiveLca) {
+      this._drawMergedCardBadges(ctx, n, x, y, focusColor, isActiveLca, T, false);
+    }
+
     // Admin-only '+' quick-add relative button
     if (showPlus) {
       const pp = this._getPlusPos(n);
@@ -2047,6 +2280,51 @@ export class TreeCanvas {
       this._drawPlusButton(ctx, pp.x, pp.y, isPlusHov, isQuickAdd, T);
     }
 
+    ctx.restore();
+  }
+
+  _drawMergedCardBadges(ctx, n, x, y, focusColor, isActiveLca, T, compact) {
+    const CT = T.connect;
+    ctx.save();
+    ctx.globalAlpha = 1;
+    if (focusColor) {
+      const num = `#${n.focusIndex + 1}`;
+      ctx.font = compact ? '700 11px Inter, system-ui, sans-serif' : '700 10px Inter, system-ui, sans-serif';
+      const w = Math.max(24, ctx.measureText(num).width + 10);
+      const h = compact ? 20 : 18;
+      const bx = x + 6;
+      const by = y - h / 2 - 1;
+      roundRectPath(ctx, bx, by, w, h, h / 2);
+      ctx.fillStyle = focusColor;
+      ctx.fill();
+      ctx.strokeStyle = T.cardBg;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(num, bx + w / 2, by + h / 2 + 0.5);
+    }
+    if (isActiveLca) {
+      const label = compact
+        ? '♛'
+        : `♛ ${n.isSharedAllLca ? t('connect.lca_all_short') : t('connect.lca_short')}`;
+      ctx.font = compact ? '700 12px Inter, system-ui, sans-serif' : '700 9.5px Inter, system-ui, sans-serif';
+      const w = Math.max(22, ctx.measureText(label).width + 12);
+      const h = compact ? 20 : 18;
+      const bx = x + CARD_W - w - 6;
+      const by = y - h / 2 - 1;
+      roundRectPath(ctx, bx, by, w, h, h / 2);
+      ctx.fillStyle = CT.lcaBg;
+      ctx.fill();
+      ctx.strokeStyle = n.isSharedAllLca ? CT.lcaSharedBorder : CT.lcaBorder;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.fillStyle = CT.lcaText;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, bx + w / 2, by + h / 2 + 0.5);
+    }
     ctx.restore();
   }
 
@@ -2158,11 +2436,16 @@ export class TreeCanvas {
     } else {
       const dotW = Math.max(2, CARD_W * scale);
       const dotH = Math.max(1.8, CARD_H * scale);
+      const isMerged = this.layout.mode === 'merged' && !!this.layout.connectionOverlay;
       for (const n of this.layout.nodes) {
         const p = this.graph?.personById.get(n.personId);
         const mx = toMiniX(n.x) - dotW / 2;
         const my = toMiniY(n.y) - dotH / 2;
-        if (n.personId === this.selectedId) ctx.fillStyle = T.cardBorderSelected;
+        if (isMerged && typeof n.focusIndex === 'number' && n.focusIndex >= 0) {
+          ctx.fillStyle = T.connect.focusPalette[n.focusIndex % T.connect.focusPalette.length];
+        } else if (isMerged && n.isLca) {
+          ctx.fillStyle = T.connect.lcaBorder;
+        } else if (n.personId === this.selectedId) ctx.fillStyle = T.cardBorderSelected;
         else if (n.personId === this.focusId) ctx.fillStyle = T.cardBorderFocus;
         else if (p?.sex === 'M') ctx.fillStyle = T.male;
         else if (p?.sex === 'F') ctx.fillStyle = T.female;

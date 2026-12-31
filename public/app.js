@@ -40,6 +40,17 @@ const state = {
   showFaceTags: true,
   lightboxMedia: null,
   lightboxPersonDetail: null,
+  compareActive: false,
+  compareIds: [],
+  comparePreMode: 'hourglass',
+  compareData: null,
+  compareLoading: false,
+  compareError: null,
+  compareLayer: 'both', // 'both' | 'shortest' | 'blood'
+  compareScope: 'merged', // 'merged' | 'path'
+  compareDrawerCollapsed: false,
+  compareReqSeq: 0,
+  pendingCompareIds: null,
 };
 
 // DOM references
@@ -95,7 +106,28 @@ const btnMinimap = document.getElementById('btn-minimap');
 
 const inspector = document.getElementById('inspector');
 const inspIdBadge = document.getElementById('insp-id-badge');
+const btnConnect = document.getElementById('btn-connect');
+const compareBar = document.getElementById('compare-bar');
+const compareChipsEl = document.getElementById('compare-chips');
+const compareAddWrap = document.getElementById('compare-add-wrap');
+const btnCompareAdd = document.getElementById('btn-compare-add');
+const comparePicker = document.getElementById('compare-picker');
+const comparePickerInput = document.getElementById('compare-picker-input');
+const comparePickerClose = document.getElementById('compare-picker-close');
+const comparePickerResults = document.getElementById('compare-picker-results');
+const btnCompareDone = document.getElementById('btn-compare-done');
+const compareControlsRow = document.getElementById('compare-controls-row');
+const compareLayerSeg = document.getElementById('compare-layer-seg');
+const compareScopeSeg = document.getElementById('compare-scope-seg');
+const btnComparePanelToggle = document.getElementById('btn-compare-panel-toggle');
+const connectionDrawer = document.getElementById('connection-drawer');
+const connDrawerHead = document.getElementById('conn-drawer-head');
+const connDrawerSubtitle = document.getElementById('conn-drawer-subtitle');
+const btnConnDrawerCollapse = document.getElementById('btn-conn-drawer-collapse');
+const connDrawerBody = document.getElementById('conn-drawer-body');
+
 const inspFocusBtn = document.getElementById('insp-focus-btn');
+const inspConnectBtn = document.getElementById('insp-connect-btn');
 const inspAddBtn = document.getElementById('insp-add-btn');
 const inspEditBtn = document.getElementById('insp-edit-btn');
 const inspCloseBtn = document.getElementById('insp-close-btn');
@@ -212,6 +244,10 @@ const treeCanvas = new TreeCanvas(canvasEl, minimapEl, {
   onFocusPerson(personId) {
     setMobileMenuOpen(false);
     closeQuickAdd();
+    if (state.compareActive) {
+      selectPerson(personId, { pan: true });
+      return;
+    }
     setFocus(personId, { pushHistory: true, select: window.innerWidth > 768, fit: false });
   },
   onExpandBadge(personId) {
@@ -235,6 +271,7 @@ const treeCanvas = new TreeCanvas(canvasEl, minimapEl, {
   },
   onBackgroundClick() {
     closeModeMoreMenu();
+    closeComparePicker();
     if (isMobileMenuOpen()) {
       setMobileMenuOpen(false);
       return;
@@ -288,6 +325,7 @@ window.addEventListener('resize', () => {
   if (window.innerWidth > 900 && isMobileMenuOpen()) setMobileMenuOpen(false);
   syncDefaultMinimap();
   syncResponsivePlaceholder();
+  if (state.compareActive) positionConnectionDrawer();
 });
 
 function applyTheme(theme) {
@@ -297,12 +335,49 @@ function applyTheme(theme) {
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme) metaTheme.setAttribute('content', theme === 'dark' ? '#14171c' : '#f4f1ea');
   treeCanvas.setTheme(theme);
+  if (state.compareActive) {
+    renderCompareChips();
+    renderConnectionDrawer();
+  }
 }
 applyTheme(state.theme);
 
 // ---------- URL Hash State ----------
+function parseCompareParam(raw) {
+  if (!raw) return null;
+  const ids = [];
+  const seen = new Set();
+  for (const tok of String(raw).split(',')) {
+    const t0 = tok.trim();
+    if (!/^[1-9]\d*$/.test(t0)) continue;
+    const n = Number(t0);
+    if (!seen.has(n)) {
+      seen.add(n);
+      ids.push(n);
+      if (ids.length >= 6) break;
+    }
+  }
+  return ids.length >= 2 ? ids : null;
+}
+
 function readHash() {
-  const h = new URLSearchParams(location.hash.replace(/^#/, ''));
+  const hashStr = location.hash.replace(/^#/, '');
+  const h = new URLSearchParams(hashStr);
+  const q = new URLSearchParams(location.search);
+  const cmpRaw = h.get('compare') || q.get('compare');
+  const cmpIds = parseCompareParam(cmpRaw);
+  state.pendingCompareIds = cmpIds;
+
+  const layer = h.get('layer') || q.get('layer');
+  if (layer === 'shortest' || layer === 'blood' || layer === 'both') {
+    state.compareLayer = layer;
+    treeCanvas.setConnectLayer(layer);
+  }
+  const scope = h.get('scope') || q.get('scope');
+  if (scope === 'path' || scope === 'merged') {
+    state.compareScope = scope;
+  }
+
   const mode = h.get('mode');
   if (VALID_MODES.includes(mode)) state.mode = mode;
   else if (mode === 'full') state.mode = 'hourglass';
@@ -316,6 +391,14 @@ function readHash() {
 
 function writeHash() {
   const h = new URLSearchParams();
+  if (state.compareActive && state.compareIds.length >= 2) {
+    h.set('compare', state.compareIds.join(','));
+    if (state.compareLayer !== 'both') h.set('layer', state.compareLayer);
+    if (state.compareScope !== 'merged') h.set('scope', state.compareScope);
+    if (state.selectedId) h.set('person', String(state.selectedId));
+    history.replaceState(null, '', '#' + h.toString());
+    return;
+  }
   if (state.mode) h.set('mode', state.mode);
   if (state.focusId) h.set('focus', String(state.focusId));
   if (state.selectedId) h.set('person', String(state.selectedId));
@@ -509,6 +592,38 @@ async function fetchTree({ silent = false, refit = false } = {}) {
   updateStatsPill(st);
   updateBranchDropdown(data.featured_roots || []);
 
+  // Apply pending #compare=id1,id2... from URL hash/query or refresh active comparison
+  if (state.pendingCompareIds && state.pendingCompareIds.length >= 2) {
+    const reqIds = state.pendingCompareIds;
+    state.pendingCompareIds = null;
+    const allVisible = reqIds.every(id => state.graph.personById.has(id));
+    if (allVisible) {
+      await enterCompareMode(reqIds, { openPicker: false, fit: true });
+      if (state.selectedId && state.graph.personById.has(state.selectedId)) {
+        loadPersonDetail(state.selectedId);
+      }
+      if (!silent) showToast(t('toast.reloaded'));
+      return;
+    } else {
+      showToast(t('connect.error_hidden'));
+    }
+  } else if (state.compareActive) {
+    const kept = state.compareIds.filter(id => state.graph.personById.has(id));
+    if (kept.length >= 2) {
+      state.compareIds = kept;
+      await refreshConnection({ fit: refit, silent: true });
+      if (state.selectedId && state.graph.personById.has(state.selectedId)) {
+        loadPersonDetail(state.selectedId);
+      } else if (state.selectedId && !state.graph.personById.has(state.selectedId)) {
+        closeInspector();
+      }
+      if (!silent) showToast(t('toast.reloaded'));
+      return;
+    } else {
+      resetCompareStateOnly();
+    }
+  }
+
   rebuildLayout({ recenter: refit, fit: false });
 
   if (state.selectedId && state.graph.personById.has(state.selectedId)) {
@@ -535,22 +650,34 @@ function updateStatsPill(st) {
 
 function rebuildLayout({ recenter = false, fit = false } = {}) {
   if (!state.graph) return;
-  const layout = computeLayout(state.graph, state.mode, state.focusId, {
-    maxAnc: state.depth,
-    maxDesc: state.depth,
-    showSiblings: true,
-  });
+  const isMerged = state.compareActive && state.compareIds.length >= 2 && !!state.compareData;
+  const effectiveMode = isMerged ? 'merged' : state.mode;
+  const layout = isMerged
+    ? computeLayout(state.graph, 'merged', state.compareIds[0], {
+        focusIds: state.compareIds,
+        connectionData: state.compareData,
+        pathOnly: state.compareScope === 'path',
+        contextAnc: 2,
+        contextDesc: 2,
+      })
+    : computeLayout(state.graph, state.mode, state.focusId, {
+        maxAnc: state.depth,
+        maxDesc: state.depth,
+        showSiblings: true,
+      });
+
   state.layout = layout;
   const lineage = computeLineage(state.graph, state.selectedId);
+  treeCanvas.setConnectLayer(state.compareLayer);
   treeCanvas.setData(state.graph, layout, {
-    focusId: state.focusId,
+    focusId: isMerged ? state.compareIds[0] : state.focusId,
     selectedId: state.selectedId,
     lineage,
   });
 
   // Update mode buttons, 'More' dropdown state, & depth selector
   syncModeControls();
-  depthWrap.classList.remove('hidden');
+  depthWrap.classList.toggle('hidden', isMerged);
   const depthStr = String(state.depth);
   if (![...depthSelect.options].some(o => o.value === depthStr)) {
     const opt = document.createElement('option');
@@ -560,9 +687,9 @@ function rebuildLayout({ recenter = false, fit = false } = {}) {
   }
   depthSelect.value = depthStr;
 
-  // Update focus breadcrumb pill
+  // Update focus breadcrumb pill (hidden when Compare Bar is active)
   const fp = state.graph.personById.get(state.focusId);
-  if (fp) {
+  if (!state.compareActive && fp) {
     focusBar.classList.remove('hidden');
     focusNameEl.textContent = fp.display_name;
     const uniqueShown = new Set(layout.nodes.map(n => n.personId)).size;
@@ -571,7 +698,11 @@ function rebuildLayout({ recenter = false, fit = false } = {}) {
     focusBar.classList.add('hidden');
   }
 
-  if (state.mode === 'fan') {
+  if (effectiveMode === 'merged') {
+    if (fit || recenter) {
+      requestAnimationFrame(() => treeCanvas.fitBounds(320));
+    }
+  } else if (state.mode === 'fan') {
     if (fit || recenter) treeCanvas.fitBounds(320);
   } else if (fit === 'smart') {
     const fs = treeCanvas.computeFitScale();
@@ -606,6 +737,7 @@ function updateHistoryButtons() {
 
 function setFocus(personId, { pushHistory = true, select = true, fit = false } = {}) {
   if (!state.graph?.personById.has(personId)) return;
+  if (state.compareActive) resetCompareStateOnly();
   closeQuickAdd();
   state.focusId = personId;
   if (pushHistory && state.history[state.historyIdx] !== personId) {
@@ -648,6 +780,9 @@ function closeInspector() {
 
 // ---------- Person Inspector ----------
 async function loadPersonDetail(personId) {
+  if (state.compareActive && window.innerWidth <= 768 && !state.compareDrawerCollapsed) {
+    setCompareDrawerCollapsed(true);
+  }
   inspector.classList.remove('hidden');
   document.body.classList.add('drawer-open');
   inspIdBadge.textContent = `ID #${personId}`;
@@ -3444,22 +3579,28 @@ function closeModeMoreMenu() {
 }
 
 function syncModeControls() {
+  const isComparing = state.compareActive;
   for (const btn of modeSwitcher.querySelectorAll('[data-mode]')) {
-    btn.classList.toggle('active', btn.dataset.mode === state.mode);
+    btn.classList.toggle('active', !isComparing && btn.dataset.mode === state.mode);
   }
-  const isSecondary = SECONDARY_MODES.has(state.mode);
+  const isSecondary = !isComparing && SECONDARY_MODES.has(state.mode);
   if (btnModeMore) btnModeMore.classList.toggle('active', isSecondary);
   if (modeMoreLabel) {
     modeMoreLabel.textContent = isSecondary
       ? t(`toolbar.mode_${state.mode}`)
       : t('toolbar.mode_more');
   }
+  if (btnConnect) btnConnect.classList.toggle('active', isComparing);
 }
 
 function setMode(newMode) {
   if (!VALID_MODES.includes(newMode)) return;
   closeModeMoreMenu();
   setMobileMenuOpen(false);
+  if (state.compareActive) {
+    exitCompareMode({ focusPersonId: state.compareIds[0] || state.focusId, restoreMode: newMode });
+    return;
+  }
   if (newMode === state.mode) return;
   closeQuickAdd();
   state.mode = newMode;
@@ -3550,6 +3691,10 @@ if (btnLang) {
     syncModeControls();
     updateAuthUI();
     updateBranchDropdown(state.treeData?.featured_roots || []);
+    if (state.compareActive) {
+      syncCompareUI();
+      renderConnectionDrawer();
+    }
     if (state.selectedDetail) renderInspector(state.selectedDetail);
     if (state.lightboxMedia && !lightbox.classList.contains('hidden')) {
       openLightbox(state.lightboxMedia, state.lightboxPersonDetail);
@@ -3584,6 +3729,21 @@ inspFocusBtn.addEventListener('click', () => {
   if (!isDesktop) closeInspector();
   setFocus(pid, { pushHistory: true, select: isDesktop, fit: false });
 });
+if (inspConnectBtn) {
+  inspConnectBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!state.selectedId || !state.graph?.personById.has(state.selectedId)) return;
+    const pid = state.selectedId;
+    if (window.innerWidth <= 768) closeInspector();
+    if (!state.compareActive) {
+      enterCompareMode([pid], { openPicker: true, fit: false });
+    } else if (!state.compareIds.includes(pid)) {
+      addComparePerson(pid);
+    } else {
+      openComparePicker();
+    }
+  });
+}
 inspAddBtn.addEventListener('click', () => {
   if (isAdmin() && state.selectedId) openQuickAdd(state.selectedId);
 });
@@ -3597,6 +3757,7 @@ if (inspCloseBtnDesktop) inspCloseBtnDesktop.addEventListener('click', closeInsp
 window.addEventListener('keydown', (e) => {
   const inInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
   if (e.key === 'Escape') {
+    if (comparePicker && !comparePicker.classList.contains('hidden')) return closeComparePicker();
     if (modeMoreMenu && !modeMoreMenu.classList.contains('hidden')) return closeModeMoreMenu();
     if (!lightbox.classList.contains('hidden')) return closeLightbox();
     if (!formModal.classList.contains('hidden')) return closeFormModal();
@@ -3637,14 +3798,37 @@ setInterval(async () => {
 }, 5000);
 
 // Sync state when URL hash changes directly
-window.addEventListener('hashchange', () => {
+window.addEventListener('hashchange', async () => {
   if (!state.graph) return;
   const prevMode = state.mode;
   const prevFocus = state.focusId;
   const prevSelected = state.selectedId;
   const prevDepth = state.depth;
+  const prevCmpKey = state.compareActive ? state.compareIds.join(',') : '';
   readHash();
-  const focusChanged = state.focusId !== prevFocus || state.mode !== prevMode || state.depth !== prevDepth;
+  if (state.pendingCompareIds && state.pendingCompareIds.length >= 2) {
+    const reqIds = state.pendingCompareIds;
+    state.pendingCompareIds = null;
+    const allVisible = reqIds.every(id => state.graph.personById.has(id));
+    if (allVisible) {
+      if (reqIds.join(',') !== prevCmpKey) {
+        await enterCompareMode(reqIds, { openPicker: false, fit: true });
+      } else {
+        syncCompareUI();
+        rebuildLayout({ recenter: false, fit: false });
+      }
+      if (state.selectedId && state.selectedId !== prevSelected) {
+        selectPerson(state.selectedId, { pan: false });
+      }
+      return;
+    } else {
+      if (state.compareActive) resetCompareStateOnly();
+      showToast(t('connect.error_hidden'));
+    }
+  } else if (state.compareActive) {
+    resetCompareStateOnly();
+  }
+  const focusChanged = state.focusId !== prevFocus || state.mode !== prevMode || state.depth !== prevDepth || !!prevCmpKey;
   if (focusChanged) {
     closeQuickAdd();
     rebuildLayout({ recenter: true, fit: state.mode === 'fan' ? true : false });
@@ -3716,6 +3900,7 @@ async function performLogout() {
     await apiFetch('/api/auth/logout', { method: 'POST' });
   } catch {}
   await fetchAuthMe();
+  resetCompareStateOnly();
   state.focusId = null;
   state.selectedId = null;
   state.selectedDetail = null;
@@ -3740,6 +3925,7 @@ function promptForcedPasswordChange() {
 }
 
 async function handlePostLogin(user) {
+  resetCompareStateOnly();
   updateAuthUI();
   state.focusId = null;
   state.selectedId = null;
@@ -3757,6 +3943,7 @@ async function handlePostLogin(user) {
 configureAuthCallbacks({
   showToast,
   onSessionExpired: async () => {
+    resetCompareStateOnly();
     setAuthState({ role: 'public', user: null, csrfToken: null });
     updateAuthUI();
     state.focusId = null;
@@ -3832,6 +4019,737 @@ if (menuChangePwBtn) {
 }
 if (menuLogoutBtn) {
   menuLogoutBtn.addEventListener('click', performLogout);
+}
+
+// ---------- Multi-Person Focus & Connection Path Visualizer ----------
+const COMPARE_COLORS_LIGHT = ['#2f6f6d', '#3a6ea5', '#7d4d96', '#b85d3b', '#4d7c4a', '#5b6c7d'];
+const COMPARE_COLORS_DARK  = ['#43a89f', '#64a2e8', '#b886d8', '#e58e69', '#7ec178', '#8ea6be'];
+
+function compareColor(idx) {
+  const pal = state.theme === 'dark' ? COMPARE_COLORS_DARK : COMPARE_COLORS_LIGHT;
+  return pal[Math.max(0, idx) % pal.length];
+}
+
+function localizedPairLabel(lblObj) {
+  if (!lblObj) return '';
+  const loc = getLocale();
+  return lblObj[loc] || lblObj.en || lblObj.nl || '';
+}
+
+function hopsText(hops) {
+  return hops === 1 ? t('connect.hops_one') : t('connect.hops_other', { count: hops });
+}
+
+function shortFirstName(p) {
+  if (!p) return '?';
+  const nick = (p.nickname || '').trim();
+  if (nick && nick.length <= 14 && !/[\s/,?]/.test(nick)) return nick;
+  const dn = (p.display_name || '').trim();
+  const first = dn.split(/\s+/)[0];
+  return first || dn || `#${p.id}`;
+}
+
+function resetCompareStateOnly() {
+  state.compareActive = false;
+  state.compareIds = [];
+  state.compareData = null;
+  state.compareLoading = false;
+  state.compareError = null;
+  state.compareReqSeq++;
+  closeComparePicker();
+  if (compareBar) compareBar.classList.add('hidden');
+  if (connectionDrawer) connectionDrawer.classList.add('hidden');
+  if (btnConnect) btnConnect.classList.remove('active');
+}
+
+function setCompareDrawerCollapsed(collapsed) {
+  state.compareDrawerCollapsed = !!collapsed;
+  if (connectionDrawer) {
+    connectionDrawer.classList.toggle('collapsed', state.compareDrawerCollapsed);
+  }
+  if (btnConnDrawerCollapse) {
+    btnConnDrawerCollapse.textContent = state.compareDrawerCollapsed ? '▴' : '▾';
+  }
+  if (btnComparePanelToggle) {
+    btnComparePanelToggle.classList.toggle('active', !state.compareDrawerCollapsed);
+  }
+}
+
+function syncCompareUI() {
+  if (!compareBar) return;
+  const active = state.compareActive;
+  compareBar.classList.toggle('hidden', !active);
+  if (btnConnect) btnConnect.classList.toggle('active', active);
+  if (!active) {
+    if (connectionDrawer) connectionDrawer.classList.add('hidden');
+    return;
+  }
+
+  const hasTwo = state.compareIds.length >= 2;
+  if (compareControlsRow) compareControlsRow.classList.toggle('hidden', !hasTwo);
+  if (btnCompareAdd) btnCompareAdd.classList.toggle('hidden', state.compareIds.length >= 6);
+
+  if (compareLayerSeg) {
+    for (const btn of compareLayerSeg.querySelectorAll('[data-layer]')) {
+      btn.classList.toggle('active', btn.dataset.layer === state.compareLayer);
+    }
+  }
+  if (compareScopeSeg) {
+    for (const btn of compareScopeSeg.querySelectorAll('[data-scope]')) {
+      btn.classList.toggle('active', btn.dataset.scope === state.compareScope);
+    }
+  }
+  if (connectionDrawer) {
+    connectionDrawer.classList.toggle('hidden', !hasTwo);
+  }
+  setCompareDrawerCollapsed(state.compareDrawerCollapsed);
+  renderCompareChips();
+  syncModeControls();
+  requestAnimationFrame(positionConnectionDrawer);
+}
+
+function positionConnectionDrawer() {
+  if (!connectionDrawer || connectionDrawer.classList.contains('hidden')) return;
+  if (window.innerWidth <= 768) {
+    connectionDrawer.style.top = '';
+    return;
+  }
+  const barRect = compareBar && !compareBar.classList.contains('hidden')
+    ? compareBar.getBoundingClientRect()
+    : null;
+  const topPx = barRect && barRect.bottom > 0 ? Math.ceil(barRect.bottom) + 10 : 156;
+  connectionDrawer.style.top = `${topPx}px`;
+}
+
+function renderCompareChips() {
+  if (!compareChipsEl || !state.graph) return;
+  compareChipsEl.innerHTML = state.compareIds.map((id, idx) => {
+    const p = state.graph.personById.get(id);
+    const name = p ? p.display_name : `#${id}`;
+    const col = compareColor(idx);
+    return `
+      <span class="compare-chip" style="--chip-color:${col}">
+        <button type="button" class="compare-chip-btn" data-chip-pan="${id}" title="${esc(name)}">
+          <span class="compare-chip-num">${idx + 1}</span>
+          <span class="compare-chip-name">${esc(name)}</span>
+        </button>
+        <button type="button" class="compare-chip-remove" data-chip-remove="${id}" title="${esc(t('connect.remove_person_title', { name }))}" aria-label="${esc(t('connect.remove_person_title', { name }))}">✕</button>
+      </span>
+    `;
+  }).join('');
+
+  for (const btn of compareChipsEl.querySelectorAll('[data-chip-pan]')) {
+    btn.addEventListener('click', () => {
+      const pid = Number(btn.dataset.chipPan);
+      const scale = Math.max(treeCanvas.cam.scale, 0.85);
+      treeCanvas.centerOnPerson(pid, scale, 340);
+      if (window.innerWidth > 768) {
+        selectPerson(pid, { pan: false });
+      }
+    });
+  }
+  for (const btn of compareChipsEl.querySelectorAll('[data-chip-remove]')) {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      removeComparePerson(Number(btn.dataset.chipRemove));
+    });
+  }
+}
+
+// Inline search picker for adding focused people
+let comparePickerMatches = [];
+let comparePickerIdx = 0;
+
+function getCompareSuggestions() {
+  if (!state.graph) return [];
+  const exclude = new Set(state.compareIds);
+  const out = [];
+  const added = new Set();
+  const push = (pid, reason) => {
+    if (!pid || exclude.has(pid) || added.has(pid)) return;
+    const p = state.graph.personById.get(pid);
+    if (!p) return;
+    added.add(pid);
+    out.push({ person: p, reason });
+  };
+
+  const anchorId = state.compareIds[0] || state.focusId || state.rootId;
+  if (anchorId && state.graph.personById.has(anchorId)) {
+    // Immediate partner(s) first (great for testing partner + blood cousin connections!)
+    for (const f of state.graph.famsAsPartner.get(anchorId) || []) {
+      const other = f.partner1_id === anchorId ? f.partner2_id : f.partner1_id;
+      push(other, t('connect.edge_partner'));
+    }
+    // Parents & siblings
+    for (const { family } of state.graph.famsAsChild.get(anchorId) || []) {
+      push(family.partner1_id, t('connect.edge_parent'));
+      push(family.partner2_id, t('connect.edge_parent'));
+      for (const ch of state.graph.childrenByFam.get(family.id) || []) {
+        push(ch.child_id, t('inspector.siblings'));
+      }
+    }
+  }
+  // Featured historical branch roots (great in public mode!)
+  for (const fr of state.treeData?.featured_roots || []) {
+    push(fr.id, t('toolbar.branch_label'));
+  }
+  return out.slice(0, 8);
+}
+
+function renderComparePickerResults() {
+  if (!comparePickerResults || !state.graph) return;
+  const q = (comparePickerInput?.value || '').trim();
+  const exclude = new Set(state.compareIds);
+
+  if (!q) {
+    const suggestions = getCompareSuggestions();
+    comparePickerMatches = suggestions.map(s => s.person);
+    if (comparePickerIdx >= comparePickerMatches.length) comparePickerIdx = 0;
+
+    let html = '';
+    if (state.compareIds.length < 2) {
+      html += `<div class="compare-picker-heading">${esc(t('connect.picker_hint'))}</div>`;
+    }
+    if (suggestions.length) {
+      html += `<div class="compare-picker-heading">${esc(t('connect.picker_suggestions'))}</div>`;
+      html += suggestions.map((s, idx) => {
+        const p = s.person;
+        const meta = [yearsStr(p), (p.birth_place || p.death_place || '').split(',')[0].trim()].filter(Boolean).join(' · ');
+        return `
+          <button type="button" class="compare-picker-item ${idx === comparePickerIdx ? 'active' : ''}" data-pick-id="${p.id}">
+            <span class="compare-picker-item-main">
+              <span class="compare-picker-item-name">${esc(p.display_name)}</span>
+              ${meta ? `<span class="compare-picker-item-meta">${esc(meta)}</span>` : ''}
+            </span>
+            <span class="compare-picker-item-badge">${esc(s.reason)}</span>
+          </button>
+        `;
+      }).join('');
+    }
+    comparePickerResults.innerHTML = html;
+  } else {
+    comparePickerMatches = searchGraphPersons(q, exclude, 24);
+    if (comparePickerIdx >= comparePickerMatches.length) comparePickerIdx = 0;
+    if (!comparePickerMatches.length) {
+      comparePickerResults.innerHTML = `<div class="empty-state" style="padding:12px">${esc(t('connect.picker_no_matches'))}</div>`;
+    } else {
+      comparePickerResults.innerHTML = comparePickerMatches.map((p, idx) => {
+        const meta = [yearsStr(p), (p.birth_place || p.death_place || '').split(',')[0].trim()].filter(Boolean).join(' · ');
+        return `
+          <button type="button" class="compare-picker-item ${idx === comparePickerIdx ? 'active' : ''}" data-pick-id="${p.id}">
+            <span class="compare-picker-item-main">
+              <span class="compare-picker-item-name">${esc(p.display_name)}</span>
+              ${meta ? `<span class="compare-picker-item-meta">${esc(meta)}</span>` : ''}
+            </span>
+            <span class="compare-picker-item-badge">#${p.id}</span>
+          </button>
+        `;
+      }).join('');
+    }
+  }
+
+  for (const btn of comparePickerResults.querySelectorAll('[data-pick-id]')) {
+    btn.addEventListener('click', () => {
+      addComparePerson(Number(btn.dataset.pickId));
+    });
+  }
+}
+
+function openComparePicker() {
+  if (!comparePicker || state.compareIds.length >= 6) return;
+  closeModeMoreMenu();
+  closeUserDropdown();
+  setMobileMenuOpen(false);
+  comparePicker.classList.remove('hidden');
+  if (comparePickerInput) {
+    const anchor = state.graph?.personById.get(state.compareIds[0]);
+    comparePickerInput.placeholder = (state.compareIds.length === 1 && anchor)
+      ? t('connect.picker_placeholder_with', { name: shortFirstName(anchor) })
+      : t('connect.picker_placeholder');
+    comparePickerInput.value = '';
+    comparePickerIdx = 0;
+    renderComparePickerResults();
+    requestAnimationFrame(() => comparePickerInput.focus());
+  }
+}
+
+function closeComparePicker() {
+  if (comparePicker) comparePicker.classList.add('hidden');
+}
+
+async function enterCompareMode(initialIds = [], { openPicker = false, fit = true } = {}) {
+  if (!state.graph) return;
+  setMobileMenuOpen(false);
+  closeQuickAdd();
+  closeModeMoreMenu();
+
+  if (!state.compareActive) {
+    state.comparePreMode = VALID_MODES.includes(state.mode) ? state.mode : 'hourglass';
+  }
+
+  const valid = [];
+  const seen = new Set();
+  for (const raw of initialIds) {
+    const id = Number(raw);
+    if (state.graph.personById.has(id) && !seen.has(id)) {
+      seen.add(id);
+      valid.push(id);
+      if (valid.length >= 6) break;
+    }
+  }
+  if (!valid.length) {
+    const seed = state.selectedId || state.focusId || state.rootId;
+    if (seed && state.graph.personById.has(seed)) valid.push(seed);
+  }
+
+  state.compareActive = true;
+  state.compareIds = valid;
+  state.compareDrawerCollapsed = window.innerWidth <= 768;
+  if (window.innerWidth <= 768 && !inspector.classList.contains('hidden')) {
+    closeInspector();
+  }
+  syncCompareUI();
+
+  if (state.compareIds.length >= 2) {
+    if (!openPicker) closeComparePicker();
+    await refreshConnection({ fit });
+    if (openPicker) openComparePicker();
+  } else {
+    state.compareData = null;
+    state.compareError = null;
+    renderConnectionDrawer();
+    openComparePicker();
+  }
+}
+
+function exitCompareMode({ focusPersonId = null, restoreMode = null } = {}) {
+  const prevPrimary = focusPersonId || state.compareIds[0] || state.focusId || state.rootId;
+  const targetMode = (restoreMode && VALID_MODES.includes(restoreMode))
+    ? restoreMode
+    : (VALID_MODES.includes(state.comparePreMode) ? state.comparePreMode : 'hourglass');
+
+  resetCompareStateOnly();
+  state.mode = targetMode;
+  if (prevPrimary && state.graph?.personById.has(prevPrimary)) {
+    state.focusId = prevPrimary;
+  }
+  rebuildLayout({ recenter: true, fit: targetMode === 'fan' });
+}
+
+async function addComparePerson(personId) {
+  if (!state.graph?.personById.has(personId)) return;
+  const p = state.graph.personById.get(personId);
+  if (state.compareIds.includes(personId)) {
+    closeComparePicker();
+    showToast(t('connect.toast_already_added', { name: p.display_name }));
+    return;
+  }
+  if (state.compareIds.length >= 6) {
+    closeComparePicker();
+    showToast(t('connect.picker_max_reached'));
+    return;
+  }
+  if (!state.compareActive) {
+    state.comparePreMode = VALID_MODES.includes(state.mode) ? state.mode : 'hourglass';
+    state.compareActive = true;
+  }
+  const wasSingle = state.compareIds.length < 2;
+  state.compareIds = [...state.compareIds, personId];
+  closeComparePicker();
+  if (wasSingle && window.innerWidth <= 768) {
+    state.compareDrawerCollapsed = true;
+    if (!inspector.classList.contains('hidden')) closeInspector();
+  }
+  syncCompareUI();
+  if (state.compareIds.length >= 2) {
+    await refreshConnection({ fit: true });
+    showToast(t('connect.toast_added', { name: p.display_name }));
+  } else {
+    openComparePicker();
+  }
+}
+
+async function removeComparePerson(personId) {
+  state.compareIds = state.compareIds.filter(id => id !== personId);
+  if (state.compareIds.length === 0) {
+    exitCompareMode();
+    return;
+  }
+  if (state.compareIds.length === 1) {
+    state.compareData = null;
+    state.compareError = null;
+    state.focusId = state.compareIds[0];
+    syncCompareUI();
+    renderConnectionDrawer();
+    rebuildLayout({ recenter: true, fit: false });
+    openComparePicker();
+    return;
+  }
+  syncCompareUI();
+  await refreshConnection({ fit: true });
+}
+
+async function refreshConnection({ fit = true, silent = false } = {}) {
+  if (!state.compareActive || state.compareIds.length < 2) return;
+  const reqId = ++state.compareReqSeq;
+  state.compareLoading = true;
+  state.compareError = null;
+  if (!silent) renderConnectionDrawer();
+
+  try {
+    const res = await apiFetch(`/api/connection?ids=${state.compareIds.join(',')}`);
+    if (reqId !== state.compareReqSeq) return;
+    if (res.status === 404) {
+      state.compareLoading = false;
+      state.compareError = t('connect.error_hidden');
+      renderConnectionDrawer();
+      showToast(t('connect.error_hidden'));
+      return;
+    }
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const data = await res.json();
+    if (reqId !== state.compareReqSeq) return;
+    state.compareData = data;
+    state.compareLoading = false;
+    state.compareError = null;
+    state.focusId = state.compareIds[0];
+    syncCompareUI();
+    renderConnectionDrawer();
+    rebuildLayout({ recenter: false, fit });
+  } catch (err) {
+    if (reqId !== state.compareReqSeq) return;
+    state.compareLoading = false;
+    state.compareError = `${t('connect.error_load')}: ${err.message}`;
+    renderConnectionDrawer();
+  }
+}
+
+function jumpToComparePerson(personId) {
+  if (!state.graph?.personById.has(personId)) return;
+  const isNarrow = window.innerWidth <= 768;
+  if (isNarrow) {
+    setCompareDrawerCollapsed(true);
+    state.selectedId = personId;
+    treeCanvas.setSelection(personId, computeLineage(state.graph, personId));
+    requestAnimationFrame(() => {
+      treeCanvas.centerOnPerson(personId, Math.max(treeCanvas.cam.scale, 0.84), 360);
+    });
+    writeHash();
+    return;
+  }
+  selectPerson(personId, { pan: true });
+}
+
+function renderConnectionDrawer() {
+  if (!connectionDrawer || !connDrawerBody) return;
+  if (!state.compareActive || state.compareIds.length < 2) {
+    connectionDrawer.classList.add('hidden');
+    return;
+  }
+  connectionDrawer.classList.remove('hidden');
+
+  const data = state.compareData;
+  const focusIdxMap = new Map(state.compareIds.map((id, i) => [id, i]));
+
+  // Subtitle summary (especially helpful when collapsed on mobile!)
+  if (connDrawerSubtitle) {
+    if (state.compareLoading && !data) {
+      connDrawerSubtitle.textContent = t('connect.loading');
+    } else if (data?.pairs?.length) {
+      const p0 = data.pairs[0];
+      if (state.compareIds.length === 2) {
+        if (p0.connected && p0.shortestPath) {
+          const lbl = localizedPairLabel(p0.shortestPath.label);
+          let sub = t('connect.summary_connected', { label: lbl, hops: hopsText(p0.shortestPath.hops) });
+          if (p0.bloodConnection?.connected && !p0.shortestPath.sameAsBlood && p0.bloodConnection.lcas[0]) {
+            sub += ` · ${localizedPairLabel(p0.bloodConnection.lcas[0].label)}`;
+          }
+          connDrawerSubtitle.textContent = sub;
+        } else {
+          connDrawerSubtitle.textContent = t('connect.summary_disconnected');
+        }
+      } else {
+        connDrawerSubtitle.textContent = t('connect.drawer_people_count', { count: state.compareIds.length });
+      }
+    } else {
+      connDrawerSubtitle.textContent = t('connect.drawer_people_count', { count: state.compareIds.length });
+    }
+  }
+
+  if (state.compareLoading && !data) {
+    connDrawerBody.innerHTML = `<div class="empty-state">${esc(t('connect.loading'))}</div>`;
+    return;
+  }
+  if (state.compareError) {
+    connDrawerBody.innerHTML = `<div class="empty-state">${esc(state.compareError)}</div>`;
+    return;
+  }
+  if (!data) {
+    connDrawerBody.innerHTML = `<div class="empty-state">${esc(t('connect.need_two'))}</div>`;
+    return;
+  }
+
+  const getPerson = (pid) => state.graph?.personById.get(pid) || data.persons?.[String(pid)] || { id: pid, display_name: `#${pid}` };
+
+  const edgeArrowText = (edgeType) => {
+    if (edgeType === 'parent') return `↑ ${t('connect.edge_parent')}`;
+    if (edgeType === 'child') return `↓ ${t('connect.edge_child')}`;
+    if (edgeType === 'partner') return `♥ ${t('connect.edge_partner')}`;
+    return '→';
+  };
+
+  let html = '';
+
+  // 1. Shared Blood Ancestor of ALL 3+ people
+  if (data.sharedBloodAncestorsAll && data.sharedBloodAncestorsAll.length > 0) {
+    html += `
+      <div class="conn-shared-banner">
+        <div class="conn-shared-banner-head">♛ ${esc(t('connect.shared_all_title', { count: data.ids.length }))}</div>
+        ${data.sharedBloodAncestorsAll.map(sa => {
+          const anc = getPerson(sa.ancestorId);
+          const yrs = yearsStr(anc);
+          const gens = sa.generations.map(g => t('connect.gen_from', {
+            n: g.gen,
+            name: shortFirstName(getPerson(g.personId)),
+          })).join(' · ');
+          return `
+            <button type="button" class="conn-shared-item" data-conn-jump="${sa.ancestorId}">
+              <span class="conn-shared-item-name">♛ ${esc(anc.display_name)}${yrs ? ` (${esc(yrs)})` : ''}</span>
+              <span class="conn-shared-item-gens">${esc(gens)}</span>
+            </button>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
+
+  // 2. Pair cards (primary pairs first, then secondary pairs if 3-4 people)
+  const renderPairCard = (pair) => {
+    const pA = getPerson(pair.fromId);
+    const pB = getPerson(pair.toId);
+    const colA = compareColor(focusIdxMap.get(pair.fromId) ?? 0);
+    const colB = compareColor(focusIdxMap.get(pair.toId) ?? 1);
+
+    let shortHtml;
+    if (pair.connected && pair.shortestPath) {
+      const sp = pair.shortestPath;
+      const chainHtml = sp.steps.map((st, idx) => {
+        const spPerson = getPerson(st.personId);
+        const arrow = idx > 0 ? `<span class="conn-step-edge">${esc(edgeArrowText(st.edgeType))}</span>` : '';
+        return `${arrow}<button type="button" class="conn-step-btn" data-conn-jump="${st.personId}">${esc(spPerson.display_name)}</button>`;
+      }).join('');
+      shortHtml = `
+        <div class="conn-rel-row">
+          <span class="conn-rel-badge shortest">${esc(localizedPairLabel(sp.label))}</span>
+          <span class="conn-meta-pill">${esc(hopsText(sp.hops))}</span>
+        </div>
+        <div class="conn-chain">${chainHtml}</div>
+      `;
+    } else {
+      shortHtml = `<div class="conn-muted">${esc(t('connect.no_connection'))}</div>`;
+    }
+
+    let bloodHtml;
+    if (pair.bloodConnection?.connected && pair.bloodConnection.lcas?.length) {
+      const lcas = pair.bloodConnection.lcas;
+      const sameTag = pair.shortestPath?.sameAsBlood
+        ? `<span class="conn-meta-pill">${esc(t('connect.same_as_blood'))}</span>`
+        : '';
+      const lcaItemsHtml = lcas.map(lca => {
+        const anc = getPerson(lca.ancestorId);
+        const yrs = yearsStr(anc);
+        const genDesc = lca.isDirectLine
+          ? `${t('connect.direct_line_badge')} · ${t('connect.gen_from', { n: lca.genA, name: shortFirstName(pA) })}, ${t('connect.gen_from', { n: lca.genB, name: shortFirstName(pB) })}`
+          : `${t('connect.gen_from', { n: lca.genA, name: shortFirstName(pA) })} · ${t('connect.gen_from', { n: lca.genB, name: shortFirstName(pB) })}`;
+        return `
+          <button type="button" class="conn-lca-item" data-conn-jump="${lca.ancestorId}">
+            <div class="conn-lca-top">
+              <span class="conn-lca-name">♛ ${esc(anc.display_name)}</span>
+              ${yrs ? `<span class="conn-lca-years">${esc(yrs)}</span>` : ''}
+            </div>
+            <div class="conn-rel-row">
+              <span class="conn-rel-badge blood">${esc(localizedPairLabel(lca.label))}</span>
+            </div>
+            <div class="conn-lca-gens">${esc(genDesc)}</div>
+          </button>
+        `;
+      }).join('');
+      bloodHtml = `
+        ${sameTag ? `<div class="conn-rel-row">${sameTag}</div>` : ''}
+        <div class="conn-lca-list">${lcaItemsHtml}</div>
+      `;
+    } else {
+      bloodHtml = `<div class="conn-muted">${esc(t('connect.no_blood_connection'))}</div>`;
+    }
+
+    return `
+      <div class="conn-pair-card">
+        <div class="conn-pair-header">
+          <button type="button" class="conn-pair-person" data-conn-jump="${pair.fromId}">
+            <span class="conn-dot" style="background:${colA}"></span>
+            <span>${esc(pA.display_name)}</span>
+          </button>
+          <span class="conn-pair-arrow">↔</span>
+          <button type="button" class="conn-pair-person" data-conn-jump="${pair.toId}">
+            <span class="conn-dot" style="background:${colB}"></span>
+            <span>${esc(pB.display_name)}</span>
+          </button>
+        </div>
+        <div class="conn-subblock">
+          <div class="conn-subblock-head">
+            <span class="conn-subblock-title shortest"><span class="conn-swatch shortest"></span>${esc(t('connect.shortest_heading'))}</span>
+          </div>
+          ${shortHtml}
+        </div>
+        <div class="conn-subblock">
+          <div class="conn-subblock-head">
+            <span class="conn-subblock-title blood"><span class="conn-swatch blood"></span>${esc(t('connect.blood_heading'))}</span>
+          </div>
+          ${bloodHtml}
+        </div>
+      </div>
+    `;
+  };
+
+  const primaryPairs = data.pairs.filter(p => p.isPrimaryPair);
+  const secondaryPairs = data.pairs.filter(p => !p.isPrimaryPair);
+  if (secondaryPairs.length) {
+    html += `<div class="conn-group-label">${esc(t('connect.primary_connections', { name: shortFirstName(getPerson(data.primaryId)) }))}</div>`;
+  }
+  html += primaryPairs.map(renderPairCard).join('');
+  if (secondaryPairs.length) {
+    html += `<div class="conn-group-label">${esc(t('connect.other_pairs'))}</div>`;
+    html += secondaryPairs.map(renderPairCard).join('');
+  }
+
+  // 3. Compact Color Legend
+  html += `
+    <div class="conn-legend">
+      <span class="conn-legend-item"><span class="conn-swatch shortest"></span>${esc(t('connect.legend_shortest'))}</span>
+      <span class="conn-legend-item"><span class="conn-swatch blood"></span>${esc(t('connect.legend_blood'))}</span>
+      <span class="conn-legend-item">♛ ${esc(t('connect.legend_lca'))}</span>
+    </div>
+  `;
+
+  connDrawerBody.innerHTML = html;
+  for (const el of connDrawerBody.querySelectorAll('[data-conn-jump]')) {
+    el.addEventListener('click', () => {
+      jumpToComparePerson(Number(el.dataset.connJump));
+    });
+  }
+}
+
+// Wire Compare UI Events
+if (btnConnect) {
+  btnConnect.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setMobileMenuOpen(false);
+    if (!state.compareActive) {
+      const seed = state.selectedId || state.focusId || state.rootId;
+      enterCompareMode(seed ? [seed] : [], { openPicker: true, fit: false });
+    } else if (state.compareIds.length < 2) {
+      openComparePicker();
+    } else {
+      setCompareDrawerCollapsed(!state.compareDrawerCollapsed);
+    }
+  });
+}
+
+if (btnCompareAdd) {
+  btnCompareAdd.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (comparePicker && !comparePicker.classList.contains('hidden')) {
+      closeComparePicker();
+    } else {
+      openComparePicker();
+    }
+  });
+}
+if (comparePickerClose) {
+  comparePickerClose.addEventListener('click', closeComparePicker);
+}
+if (comparePickerInput) {
+  comparePickerInput.addEventListener('input', () => {
+    comparePickerIdx = 0;
+    renderComparePickerResults();
+  });
+  comparePickerInput.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (comparePickerMatches.length) {
+        comparePickerIdx = (comparePickerIdx + 1) % comparePickerMatches.length;
+        renderComparePickerResults();
+      }
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (comparePickerMatches.length) {
+        comparePickerIdx = (comparePickerIdx - 1 + comparePickerMatches.length) % comparePickerMatches.length;
+        renderComparePickerResults();
+      }
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (comparePickerMatches[comparePickerIdx]) {
+        addComparePerson(comparePickerMatches[comparePickerIdx].id);
+      }
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      closeComparePicker();
+    }
+  });
+}
+document.addEventListener('click', (e) => {
+  if (comparePicker && !comparePicker.classList.contains('hidden')
+    && compareAddWrap && !compareAddWrap.contains(e.target)
+    && (!btnConnect || !btnConnect.contains(e.target))
+    && (!inspConnectBtn || !inspConnectBtn.contains(e.target))) {
+    closeComparePicker();
+  }
+});
+
+if (btnCompareDone) {
+  btnCompareDone.addEventListener('click', () => exitCompareMode());
+}
+
+if (compareLayerSeg) {
+  for (const btn of compareLayerSeg.querySelectorAll('[data-layer]')) {
+    btn.addEventListener('click', () => {
+      state.compareLayer = btn.dataset.layer;
+      treeCanvas.setConnectLayer(state.compareLayer);
+      syncCompareUI();
+      writeHash();
+    });
+  }
+}
+
+if (compareScopeSeg) {
+  for (const btn of compareScopeSeg.querySelectorAll('[data-scope]')) {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.scope;
+      if (next === state.compareScope) return;
+      state.compareScope = next;
+      syncCompareUI();
+      rebuildLayout({ recenter: false, fit: true });
+    });
+  }
+}
+
+if (btnComparePanelToggle) {
+  btnComparePanelToggle.addEventListener('click', () => {
+    setCompareDrawerCollapsed(!state.compareDrawerCollapsed);
+    if (window.innerWidth > 768) {
+      requestAnimationFrame(() => treeCanvas.fitBounds(280));
+    }
+  });
+}
+if (connDrawerHead) {
+  connDrawerHead.addEventListener('click', () => {
+    setCompareDrawerCollapsed(!state.compareDrawerCollapsed);
+    if (window.innerWidth > 768) {
+      requestAnimationFrame(() => treeCanvas.fitBounds(280));
+    }
+  });
 }
 
 // Boot (load i18n catalogs and auth state before first render)

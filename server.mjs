@@ -30,6 +30,7 @@ import {
   sanitizePublicRepository,
   stripGeniFromPublicText,
 } from './privacy.mjs';
+import { analyzeConnections } from './connection.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -860,6 +861,72 @@ function pickPublicPrimaryMediaForPerson(personId, profileMediaId, snap) {
     || pubRows.find(r => r.is_primary && r.media_type === 'photo')
     || pubRows.find(r => r.media_type === 'photo')
     || null;
+}
+
+function getVisibleConnectionData(role = 'admin', snap = null) {
+  const isPublic = role === 'public';
+  const psnap = snap || (isPublic ? getPrivacySnap().snap : null);
+
+  const rawPersons = db.prepare(`
+    SELECT id, given_name, surname, nickname, display_name, sex, is_living, birth_year, death_year
+    FROM persons
+    ORDER BY id ASC
+  `).all();
+
+  const persons = [];
+  const visiblePersonIds = new Set();
+  for (const p of rawPersons) {
+    if (isPublic && !psnap.publicPersonIds.has(p.id)) continue;
+    visiblePersonIds.add(p.id);
+    persons.push({
+      id: p.id,
+      display_name: computeDisplayName(p),
+      sex: p.sex,
+      is_living: isPublic ? false : !!p.is_living,
+      birth_year: p.birth_year ?? null,
+      death_year: p.death_year ?? null,
+    });
+  }
+
+  const rawFamilies = db.prepare(`
+    SELECT id, partner1_id, partner2_id, relation_type, marriage_year
+    FROM families
+    ORDER BY id ASC
+  `).all();
+
+  const rawChildren = db.prepare(`
+    SELECT family_id, child_id, relationship
+    FROM family_children
+    ORDER BY family_id ASC, sort_order ASC, child_id ASC
+  `).all();
+
+  let families = rawFamilies;
+  let children = rawChildren;
+
+  if (isPublic) {
+    const childrenByFam = new Map();
+    for (const c of rawChildren) {
+      let arr = childrenByFam.get(c.family_id);
+      if (!arr) { arr = []; childrenByFam.set(c.family_id, arr); }
+      arr.push(c);
+    }
+    families = [];
+    children = [];
+    for (const f of rawFamilies) {
+      const red = redactFamilyForPublic(f, childrenByFam.get(f.id) || [], psnap);
+      if (!red) continue;
+      families.push({
+        id: red.id,
+        partner1_id: red.partner1_id,
+        partner2_id: red.partner2_id,
+        relation_type: red.relation_type,
+        marriage_year: red.marriage_year,
+      });
+      for (const c of red.children) children.push(c);
+    }
+  }
+
+  return { persons, families, children, visiblePersonIds };
 }
 
 function getTreeData(role = 'admin', snap = null) {
@@ -2130,6 +2197,55 @@ const server = http.createServer(async (req, res) => {
       });
       res.end(jsonBuf);
       return;
+    }
+
+    if (pathname === '/api/connection' && method === 'GET') {
+      if (role === 'public') {
+        const rl = publicApiLimiter.check(clientIpBucket);
+        if (!rl.allowed) {
+          return sendError(res, 429, 'Rate limit exceeded', { headers: { 'Retry-After': String(rl.retryAfterSec) } });
+        }
+      }
+      const rawIds = (urlObj.searchParams.get('ids') || '').trim();
+      if (!rawIds) {
+        return sendError(res, 400, 'Query parameter "ids" is required (2 to 6 unique person IDs)');
+      }
+      const parts = rawIds.split(',').map(s => s.trim());
+      if (parts.length < 2 || parts.length > 12) {
+        return sendError(res, 400, 'Provide between 2 and 6 unique valid person IDs');
+      }
+      const ids = [];
+      const seen = new Set();
+      for (const tok of parts) {
+        if (!/^[1-9]\d*$/.test(tok)) {
+          return sendError(res, 400, 'Invalid person ID in "ids" parameter');
+        }
+        const n = Number(tok);
+        if (!Number.isSafeInteger(n) || n <= 0) {
+          return sendError(res, 400, 'Invalid person ID in "ids" parameter');
+        }
+        if (!seen.has(n)) {
+          seen.add(n);
+          ids.push(n);
+        }
+      }
+      if (ids.length < 2 || ids.length > 6) {
+        return sendError(res, 400, 'Provide between 2 and 6 unique valid person IDs');
+      }
+
+      const isPublic = role === 'public';
+      const snap = isPublic ? getPrivacySnap().snap : null;
+      const visibleData = getVisibleConnectionData(role, snap);
+
+      // Strict privacy: identical 404 whether missing or hidden/living
+      for (const id of ids) {
+        if (!visibleData.visiblePersonIds.has(id)) {
+          return sendError(res, 404, 'Not found');
+        }
+      }
+
+      const result = analyzeConnections(visibleData, ids);
+      return sendJson(res, 200, result);
     }
 
     if (pathname === '/api/search' && method === 'GET') {

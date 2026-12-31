@@ -3729,3 +3729,868 @@ body.drawer-open #minimap-canvas {
     font-size: 12.8px;
   }
 }
+
+/* =========================================================================
+   Multi-Person Focus & Connection Path Visualizer
+   ========================================================================= */
+
+:root {
+  --conn-shortest: #d47a14;
+  --conn-shortest-soft: rgba(212, 122, 20, 0.13);
+  --conn-shortest-border: rgba(212, 122, 20, 0.38);
+  --conn-blood: #bd2c4e;
+  --conn-blood-soft: rgba(189, 44, 78, 0.12);
+  --conn-blood-border: rgba(189, 44, 78, 0.36);
+  --conn-lca-bg: #fff4d6;
+  --conn-lca-border: #d59a32;
+  --conn-lca-text: #854f07;
+}
+
+[data-theme="dark"] {
+  --conn-shortest: #f5a638;
+  --conn-shortest-soft: rgba(245, 166, 56, 0.15);
+  --conn-shortest-border: rgba(245, 166, 56, 0.42);
+  --conn-blood: #f46585;
+  --conn-blood-soft: rgba(244, 101, 133, 0.15);
+  --conn-blood-border: rgba(244, 101, 133, 0.42);
+  --conn-lca-bg: #362811;
+  --conn-lca-border: #d4962c;
+  --conn-lca-text: #ffd784;
+}
+
+/* Topbar Connect / Compare Button */
+.btn-connect {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 31px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface-solid);
+  color: var(--text);
+  font-size: 12.2px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.btn-connect:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.btn-connect.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+.btn-connect-icon {
+  font-size: 13px;
+  line-height: 1;
+}
+
+/* Keep desktop single-row topbar crisp across 1280px–1460px in EN and NL */
+@media (max-width: 1460px) {
+  .btn-connect {
+    height: 29px;
+    padding: 0 8px;
+    font-size: 11.6px;
+    gap: 4px;
+  }
+}
+@media (max-width: 1320px) {
+  .btn-connect {
+    padding: 0 7px;
+    font-size: 11.3px;
+  }
+  .seg-btn {
+    padding: 5px 6px;
+    font-size: 11.5px;
+  }
+  .search-wrap {
+    flex: 1 1 88px;
+    min-width: 82px;
+    max-width: 170px;
+  }
+  .brand-name {
+    font-size: 13px;
+  }
+}
+
+/* Floating Multi-Focus Compare Pill Bar */
+.compare-bar {
+  position: fixed;
+  top: calc(64px + var(--safe-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 44;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: max-content;
+  max-width: calc(100vw - 28px);
+  padding: 7px 11px;
+  border-radius: 14px;
+  background: var(--surface);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+}
+.compare-bar.hidden {
+  display: none;
+}
+
+.compare-bar-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.compare-bar-kicker {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-3);
+  margin-right: 2px;
+  white-space: nowrap;
+}
+.compare-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.compare-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px 3px 5px;
+  border-radius: 999px;
+  background: var(--surface-solid);
+  border: 1.5px solid var(--chip-color, var(--accent));
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  max-width: 178px;
+  box-shadow: var(--shadow-sm);
+}
+.compare-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+  cursor: pointer;
+  min-width: 0;
+}
+.compare-chip-btn:hover .compare-chip-name {
+  text-decoration: underline;
+}
+.compare-chip-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--chip-color, var(--accent));
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.compare-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.compare-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 11px;
+  cursor: pointer;
+  flex-shrink: 0;
+  padding: 0;
+}
+.compare-chip-remove:hover {
+  background: var(--surface-2);
+  color: var(--danger);
+}
+
+.compare-add-wrap {
+  position: relative;
+}
+.compare-add-btn {
+  height: 27px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px dashed var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.compare-add-btn:hover {
+  background: var(--accent);
+  color: #ffffff;
+  border-style: solid;
+}
+.compare-add-btn.hidden {
+  display: none;
+}
+
+.compare-done-btn {
+  height: 27px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  margin-left: auto;
+}
+.compare-done-btn:hover {
+  border-color: var(--text-2);
+  background: var(--surface-solid);
+}
+
+/* Inline Add-Person Search Picker Popover */
+.compare-picker {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  width: min(340px, calc(100vw - 28px));
+  border-radius: 12px;
+  background: var(--surface-solid);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow);
+  z-index: 65;
+  overflow: hidden;
+}
+.compare-picker.hidden {
+  display: none;
+}
+.compare-picker-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.compare-picker-icon {
+  color: var(--text-3);
+  font-size: 14px;
+  padding-left: 2px;
+}
+#compare-picker-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  outline: none;
+}
+.compare-picker-results {
+  max-height: 270px;
+  overflow-y: auto;
+  padding: 4px;
+}
+.compare-picker-heading {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-3);
+  padding: 6px 8px 4px;
+}
+.compare-picker-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.compare-picker-item:hover,
+.compare-picker-item.active {
+  background: var(--accent-soft);
+}
+.compare-picker-item-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.compare-picker-item-name {
+  font-size: 12.8px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.compare-picker-item-meta {
+  font-size: 11px;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.compare-picker-item-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-3);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 1px 7px;
+  flex-shrink: 0;
+}
+
+/* Layer & Scope Controls Row inside Compare Bar */
+.compare-controls-row {
+  justify-content: space-between;
+  padding-top: 5px;
+  border-top: 1px solid var(--border);
+}
+.compare-controls-row.hidden {
+  display: none;
+}
+.compare-ctrl-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.compare-seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  gap: 2px;
+}
+.compare-seg-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s, color 0.14s;
+}
+.compare-seg-btn:hover {
+  color: var(--text);
+}
+.compare-seg-btn.active {
+  background: var(--surface-solid);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+.compare-seg-btn[data-layer="shortest"].active {
+  color: var(--conn-shortest);
+}
+.compare-seg-btn[data-layer="blood"].active {
+  color: var(--conn-blood);
+}
+
+.compare-panel-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-solid);
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.compare-panel-toggle-btn:hover,
+.compare-panel-toggle-btn.active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* Collapsible Connection Analysis Drawer (Desktop Left / Mobile Bottom Sheet) */
+.connection-drawer {
+  position: fixed;
+  top: calc(156px + var(--safe-top));
+  left: calc(14px + var(--safe-left));
+  bottom: calc(68px + var(--safe-bottom));
+  width: 348px;
+  max-width: calc(100vw - 28px);
+  z-index: 42;
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  background: var(--surface);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  transition: transform 0.2s ease, opacity 0.18s ease;
+}
+.connection-drawer.hidden {
+  display: none;
+}
+.connection-drawer.collapsed {
+  bottom: auto;
+  height: auto;
+}
+.connection-drawer.collapsed .conn-drawer-body {
+  display: none;
+}
+
+.conn-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-solid);
+  cursor: pointer;
+  user-select: none;
+  flex-shrink: 0;
+}
+.connection-drawer.collapsed .conn-drawer-head {
+  border-bottom: none;
+}
+.conn-drawer-head-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.conn-drawer-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.conn-drawer-titles {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.conn-drawer-titles strong {
+  font-size: 13px;
+  line-height: 1.2;
+}
+.conn-drawer-subtitle {
+  font-size: 11px;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conn-drawer-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.conn-shared-banner {
+  padding: 10px 11px;
+  border-radius: 11px;
+  background: var(--conn-lca-bg);
+  border: 1.2px solid var(--conn-lca-border);
+  color: var(--conn-lca-text);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.conn-shared-banner-head {
+  font-size: 11.5px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.conn-shared-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(201, 136, 29, 0.3);
+  background: rgba(255, 255, 255, 0.55);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+[data-theme="dark"] .conn-shared-item {
+  background: rgba(20, 23, 28, 0.45);
+}
+.conn-shared-item:hover {
+  border-color: var(--conn-lca-border);
+}
+.conn-shared-item-name {
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.conn-shared-item-gens {
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+.conn-group-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-3);
+  margin-top: 2px;
+}
+
+.conn-pair-card {
+  border-radius: 11px;
+  background: var(--surface-solid);
+  border: 1px solid var(--border);
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.conn-pair-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.conn-pair-person {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  padding: 0;
+  cursor: pointer;
+}
+.conn-pair-person:hover {
+  text-decoration: underline;
+}
+.conn-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+.conn-pair-arrow {
+  color: var(--text-3);
+  font-weight: 600;
+}
+
+.conn-subblock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border);
+}
+.conn-subblock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.conn-subblock-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.conn-subblock-title.shortest {
+  color: var(--conn-shortest);
+}
+.conn-subblock-title.blood {
+  color: var(--conn-blood);
+}
+.conn-swatch {
+  width: 10px;
+  height: 3px;
+  border-radius: 2px;
+  display: inline-block;
+}
+.conn-swatch.shortest { background: var(--conn-shortest); }
+.conn-swatch.blood { background: var(--conn-blood); }
+
+.conn-rel-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.conn-rel-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 650;
+}
+.conn-rel-badge.shortest {
+  background: var(--conn-shortest-soft);
+  color: var(--conn-shortest);
+  border: 1px solid var(--conn-shortest-border);
+}
+.conn-rel-badge.blood {
+  background: var(--conn-blood-soft);
+  color: var(--conn-blood);
+  border: 1px solid var(--conn-blood-border);
+}
+.conn-meta-pill {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 7px;
+}
+
+.conn-chain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.conn-step-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 7px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  max-width: 100%;
+}
+.conn-step-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.conn-step-edge {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.conn-lca-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.conn-lca-item {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--conn-blood-border);
+  background: var(--conn-blood-soft);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s, transform 0.12s;
+}
+.conn-lca-item:hover {
+  border-color: var(--conn-blood);
+}
+.conn-lca-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.conn-lca-name {
+  font-size: 12.2px;
+  font-weight: 700;
+  color: var(--text);
+}
+.conn-lca-years {
+  font-size: 11px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.conn-lca-gens {
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+.conn-muted {
+  font-size: 11.8px;
+  color: var(--text-3);
+  font-style: italic;
+}
+
+.conn-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  font-size: 10.8px;
+  color: var(--text-2);
+}
+.conn-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Mobile & Tablet Responsive Rules for Compare Bar & Connection Drawer */
+@media (max-width: 900px) {
+  .topbar-controls .btn-connect {
+    width: 100%;
+    min-height: 40px;
+    font-size: 13px;
+    margin-top: 2px;
+  }
+}
+
+@media (max-width: 768px) {
+  .compare-bar {
+    top: calc(58px + var(--safe-top));
+    left: calc(10px + var(--safe-left));
+    right: calc(10px + var(--safe-right));
+    transform: none;
+    max-width: none;
+    padding: 6px 8px;
+    gap: 5px;
+  }
+  .compare-bar-kicker {
+    display: none;
+  }
+  .compare-chip {
+    max-width: 155px;
+    font-size: 11.5px;
+  }
+  .compare-picker {
+    position: fixed;
+    top: calc(114px + var(--safe-top));
+    left: 12px;
+    right: 12px;
+    width: auto;
+  }
+  .compare-controls-row {
+    gap: 5px;
+  }
+  .compare-seg-btn {
+    padding: 4px 6.5px;
+    font-size: 11px;
+  }
+  .compare-panel-toggle-btn {
+    display: none;
+  }
+
+  /* Bottom-sheet Connection Drawer on mobile (sits cleanly above #canvas-controls) */
+  .connection-drawer {
+    top: auto;
+    left: calc(8px + var(--safe-left));
+    right: calc(8px + var(--safe-right));
+    bottom: calc(60px + var(--safe-bottom));
+    width: auto;
+    max-width: none;
+    max-height: 54vh;
+    z-index: 46;
+  }
+  .connection-drawer.collapsed {
+    top: auto;
+    bottom: calc(60px + var(--safe-bottom));
+    height: auto;
+    max-height: none;
+  }
+}
+
+@media (max-width: 420px) {
+  .compare-chip {
+    max-width: 132px;
+  }
+  .compare-seg-btn {
+    padding: 3.5px 5.5px;
+    font-size: 10.6px;
+  }
+}
+
+/* Keep Person Inspector top bar crisp with Connect button alongside admin actions */
+.inspector-top {
+  gap: 6px;
+}
+.inspector-kicker {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.inspector-top-actions {
+  gap: 4px;
+}
+.inspector-top-actions .btn-sm {
+  padding: 5px 8px;
+  font-size: 11.8px;
+}
+@media (max-width: 768px) {
+  .compare-bar {
+    width: auto;
+  }
+}
