@@ -179,6 +179,14 @@ const ACCENT_R = 10;
 const ACCENT_A_BOT = (2 * Math.PI) / 3; // cos = -0.5 -> x + 5
 const ACCENT_A_TOP = (4 * Math.PI) / 3; // cos = -0.5 -> x + 5
 
+// Unified LOD & interactive chrome scale thresholds (shared by render + hitTest)
+const LOD0_MAX_SCALE = 0.16;          // < 0.16: LOD 0 skeleton mini-profile card
+const LOD1_MAX_SCALE = 0.28;          // 0.16..0.28: LOD 1 avatar-placeholder + text; >= 0.28: LOD 2 full card
+const PLUS_BTN_MIN_SCALE = 0.40;      // Admin quick-add '+' button (comfortable tap)
+const EXPAND_PILL_MIN_SCALE = 0.45;   // Expand branch pills (<1 / >2) (comfortable tap)
+const COMPASS_YEAR_MIN_SCALE = 0.48;  // Compass bridge marriage-year pills
+const MARRIAGE_PILL_MIN_SCALE = 0.52; // Standard marriage-year pills
+
 function createOffscreenCanvas(w, h) {
   const c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(w));
@@ -766,12 +774,13 @@ export class TreeCanvas {
     };
 
     // Pre-rendered styled LOD 0 miniature profile cards packed into ONE tiny GPU atlas!
+    // Shares exact silhouette geometry with LOD 1 & LOD 2: avatar on left + text column at tx=76.
     const buildLod0Atlas = () => {
       const isDark = this.themeName === 'dark';
       const pad = 4;
       const cw = CARD_W + pad * 2;
       const ch = CARD_H + pad * 2;
-      const sc = 0.55 * dpr; // Crisp at 10-22% zoom on both DPR 1 & DPR 2 (<1024px total!)
+      const sc = 0.42 * dpr; // Crisp at 8-16% zoom on both DPR 1 & DPR 2 (<850px total!)
       const slotW = Math.ceil(cw * sc);
       const slotH = Math.ceil(ch * sc);
       const cols = 4;
@@ -779,8 +788,9 @@ export class TreeCanvas {
       const canvas = createOffscreenCanvas(slotW * cols, slotH * rows);
       const sctx = canvas.getContext('2d');
 
-      const nameBarColor = isDark ? 'rgba(238, 241, 245, 0.70)' : 'rgba(31, 35, 40, 0.68)';
-      const dateBarColor = isDark ? 'rgba(163, 174, 189, 0.42)' : 'rgba(92, 99, 106, 0.40)';
+      const nameBarColor = isDark ? 'rgba(238, 241, 245, 0.66)' : 'rgba(31, 35, 40, 0.62)';
+      const dateBarColor = isDark ? 'rgba(163, 174, 189, 0.40)' : 'rgba(92, 99, 106, 0.38)';
+      const avatarRingColor = isDark ? 'rgba(255, 255, 255, 0.13)' : 'rgba(60, 52, 40, 0.14)';
       const baseBorder = isDark ? '#3e4756' : '#cfc6b6';
 
       const specs = [
@@ -804,8 +814,8 @@ export class TreeCanvas {
       }
 
       const map = Object.create(null);
-      const R = 12;
-      const stripeW = 16;
+      const R = 11;
+      const stripeW = 11;
 
       for (let i = 0; i < specs.length; i++) {
         const sp = specs[i];
@@ -822,7 +832,7 @@ export class TreeCanvas {
         sctx.fillStyle = sp.bg;
         sctx.fill();
 
-        // 2. Bold left colored accent stripe (exact rounded left corners, ZERO clip!)
+        // 2. Refined left colored accent stripe (exact rounded left corners, ZERO clip!)
         sctx.fillStyle = sp.accent;
         sctx.beginPath();
         sctx.moveTo(stripeW, 0);
@@ -834,18 +844,21 @@ export class TreeCanvas {
         sctx.closePath();
         sctx.fill();
 
-        // 3. Subtle circular avatar placeholder tint
+        // 3. Matching circular avatar placeholder aligned with LOD 1 & LOD 2
         sctx.beginPath();
-        sctx.arc(44, CARD_H / 2, 16, 0, Math.PI * 2);
+        sctx.arc(41, CARD_H / 2, 23, 0, Math.PI * 2);
         sctx.fillStyle = sp.avBg;
         sctx.fill();
+        sctx.strokeStyle = avatarRingColor;
+        sctx.lineWidth = 1.8;
+        sctx.stroke();
 
-        // 4. Clean skeleton text bars where name & dates live
-        roundRectPath(sctx, 72, 19, 118, 12.5, 6);
+        // 4. Slim skeleton text bars aligned to LOD 1 & LOD 2 text column (tx = 76)
+        roundRectPath(sctx, 76, 16, 122, 7.5, 3.75);
         sctx.fillStyle = nameBarColor;
         sctx.fill();
 
-        roundRectPath(sctx, 72, 43, 76, 9.5, 4.5);
+        roundRectPath(sctx, 76, 35, 80, 6.0, 3.0);
         sctx.fillStyle = dateBarColor;
         sctx.fill();
 
@@ -1073,7 +1086,7 @@ export class TreeCanvas {
   _shouldShowPlus(n) {
     if (!this.allowEdit) return false;
     if (this.layout?.kind === 'fan') return false;
-    if (this.cam.scale < 0.40) return false;
+    if (this.cam.scale < PLUS_BTN_MIN_SCALE) return false;
     return n.personId === this.focusId ||
       n.personId === this.selectedId ||
       n.key === this.hoveredNode?.key ||
@@ -1093,7 +1106,7 @@ export class TreeCanvas {
     if (n.isSibling) {
       return { x: n.x - 26, y: n.y + CARD_H / 2 + 11 };
     }
-    if (n.hiddenDown > 0 && (!n.descDir || n.descDir === 'down')) {
+    if (this.cam.scale >= EXPAND_PILL_MIN_SCALE && n.hiddenDown > 0 && (!n.descDir || n.descDir === 'down')) {
       return { x: n.x + 22, y: n.y + CARD_H / 2 + 11 };
     }
     return { x: n.x, y: n.y + CARD_H / 2 + 7 };
@@ -1194,7 +1207,7 @@ export class TreeCanvas {
     if (!candidates) return { node: null, badge: null, plus: null };
 
     // Check '+' quick-add buttons first when zoomed in enough
-    if (this.allowEdit && this.cam.scale >= 0.40) {
+    if (this.allowEdit && this.cam.scale >= PLUS_BTN_MIN_SCALE) {
       const plusR = Math.max(14, (isTouch ? 24 : 15) / this.cam.scale);
       const plusR2 = plusR * plusR;
       for (let i = candidates.length - 1; i >= 0; i--) {
@@ -1210,8 +1223,8 @@ export class TreeCanvas {
       }
     }
 
-    // Check expand badges when zoomed in enough (matches LOD 2 draw threshold)
-    if (this.cam.scale >= 0.45) {
+    // Check expand badges when zoomed in enough (matches expand-pill draw threshold)
+    if (this.cam.scale >= EXPAND_PILL_MIN_SCALE) {
       const bxHalf = Math.max(22, (isTouch ? 26 : 22) / this.cam.scale);
       const byHalf = Math.max(12, (isTouch ? 22 : 12) / this.cam.scale);
       for (let i = candidates.length - 1; i >= 0; i--) {
@@ -1899,7 +1912,7 @@ export class TreeCanvas {
         } else {
           specialMarriages.push({ m, isHi });
         }
-        if (cam.scale >= 0.52 && (m.marriageYear || m.relationType === 'divorced')) {
+        if (cam.scale >= MARRIAGE_PILL_MIN_SCALE && (m.marriageYear || m.relationType === 'divorced')) {
           marriagePills.push({ x: m.x, y: (m.y1 + m.y2) / 2, m });
         }
         continue;
@@ -2008,8 +2021,8 @@ export class TreeCanvas {
       }
     }
 
-    // 6. Person Cards (culled + Styled LOD 0 + Cached LOD 1 + Expanded Baked-Shadow LOD 2 + Progressive Budget!)
-    const lod = cam.scale < 0.22 ? 0 : (cam.scale < 0.45 ? 1 : 2);
+    // 6. Person Cards (culled + Styled LOD 0 + Unified LOD 1 + Expanded Baked-Shadow LOD 2 + Progressive Budget!)
+    const lod = cam.scale < LOD0_MAX_SCALE ? 0 : (cam.scale < LOD1_MAX_SCALE ? 1 : 2);
     const sprites = this._ensureSprites();
     const hw = CARD_W / 2;
     const hh = CARD_H / 2;
@@ -2110,14 +2123,14 @@ export class TreeCanvas {
       const rasterBudget = {
         count: 0,
         t0: performance.now(),
-        maxCount: lod === 1 ? 20 : 10,
+        maxCount: lod === 1 ? 20 : 12,
         minCount: 1,
         maxMs: 3.2,
         needsMore: false,
       };
       if (lod === 1) {
         for (const it of visibleItems) {
-          it.sprite = this._getLod1CardSprite(it.p, T, it.bgColor, it.borderColor, it.borderW, rasterBudget, it.isPriority);
+          it.sprite = this._getLod1CardSprite(it.p, T, it.bgColor, it.borderColor, it.borderW, it.isFocus, sprites, rasterBudget, it.isPriority);
         }
       } else if (useLod2Sprite) {
         for (const it of visibleItems) {
@@ -2140,8 +2153,8 @@ export class TreeCanvas {
 
       if (rasterBudget.needsMore) {
         const cap = lod === 1
-          ? (this._lod1Atlas?.capacity || 300)
-          : ((cam.scale < 0.78 && this.dpr > 1) ? (this._cardAtlasMid?.capacity || 300) : (this._cardAtlasHigh?.capacity || 160));
+          ? (this._lod1Atlas?.capacity || 640)
+          : (this._useMidLod2Atlas() ? (this._cardAtlasMid?.capacity || 640) : (this._cardAtlasHigh?.capacity || 180));
         if (visibleItems.length <= cap) {
           this.dirty = true;
         }
@@ -2385,7 +2398,7 @@ export class TreeCanvas {
       }
     }
 
-    if (e.westEdgeX !== null && e.eastEdgeX !== null && this.cam.scale >= 0.48 && (e.marriageYear || e.relationType === 'divorced')) {
+    if (e.westEdgeX !== null && e.eastEdgeX !== null && this.cam.scale >= COMPASS_YEAR_MIN_SCALE && (e.marriageYear || e.relationType === 'divorced')) {
       this._drawMarriageYearPill(ctx, e.focusX, e.bridgeY, e, T);
     }
 
@@ -3006,17 +3019,28 @@ export class TreeCanvas {
     return false;
   }
 
-  _getLod1CardSprite(p, T, bgColor, borderColor, borderW, rasterBudget, isPriority) {
+  _makeLod1Key(p, bgColor, borderColor, borderW, isFocus) {
+    return `${p.id}|${this.themeName}|${bgColor}|${borderColor}|${borderW}|${isFocus ? 1 : 0}`;
+  }
+
+  _useMidLod2Atlas() {
+    return this.dpr > 1 ? (this.cam.scale < 0.65) : (this.cam.scale < 0.58);
+  }
+
+  _getLod1CardSprite(p, T, bgColor, borderColor, borderW, isFocus, sprites, rasterBudget, isPriority) {
     const dpr = this.dpr;
-    const pad = 4;
-    const cw = CARD_W + pad * 2;
-    const ch = CARD_H + pad * 2;
-    const sc = dpr <= 1 ? 0.65 : 0.80;
+    const padX = 12;
+    const padTop = 10;
+    const padBot = 14;
+    const cw = CARD_W + padX * 2;
+    const ch = CARD_H + padTop + padBot;
+    // Matched to 0.16..0.28 zoom range: <=2.1x downscale on BOTH DPR 1 (0.42) & DPR 2 (0.65)
+    const sc = dpr <= 1 ? 0.42 : 0.65;
     const slotW = Math.ceil(cw * sc);
     const slotH = Math.ceil(ch * sc);
 
     if (!this._lod1Atlas || this._lod1AtlasDpr !== dpr) {
-      // Compact ~540x544 (1.1 MB) lazy pages: 14x faster dirty-page sync than 2048x2048, up to 864 slots!
+      // Compact ~550x540 (~1.15 MB) lazy pages: fast dirty-page sync, up to 864+ slots!
       const cols = Math.max(1, Math.floor(560 / slotW));
       const rows = Math.max(1, Math.floor(560 / slotH));
       const maxPages = Math.ceil(864 / (cols * rows));
@@ -3024,7 +3048,7 @@ export class TreeCanvas {
       this._lod1AtlasDpr = dpr;
     }
 
-    const key = `${p.id}|${this.themeName}|${bgColor}|${borderColor}|${borderW}`;
+    const key = this._makeLod1Key(p, bgColor, borderColor, borderW, isFocus);
     let entry = this._lod1Atlas.get(key);
     if (entry) return entry;
 
@@ -3034,34 +3058,58 @@ export class TreeCanvas {
     entry = this._lod1Atlas.allocate(key);
     const cctx = entry.ctx;
     cctx.save();
-    cctx.setTransform(sc, 0, 0, sc, entry.sx + pad * sc, entry.sy + pad * sc);
+    cctx.setTransform(sc, 0, 0, sc, entry.sx + padX * sc, entry.sy + padTop * sc);
+
+    // Bake subtle cardNormal drop shadow so 0.27 -> 0.28 transition into LOD 2 has zero pop!
+    if (sprites?.cardNormal) {
+      const sh = sprites.cardNormal;
+      cctx.drawImage(sh.canvas, -sh.padX, -sh.padTop, sh.w, sh.h);
+    }
 
     const accent = p.sex === 'M' ? T.male : (p.sex === 'F' ? T.female : T.other);
+    const soft = p.sex === 'M' ? T.maleSoft : (p.sex === 'F' ? T.femaleSoft : T.otherSoft);
     roundRectPath(cctx, 0, 0, CARD_W, CARD_H, 10);
     cctx.fillStyle = bgColor;
     cctx.fill();
     cctx.strokeStyle = borderColor;
-    cctx.lineWidth = borderW;
+    cctx.lineWidth = Math.max(1.75, borderW * 1.25);
     cctx.stroke();
     fillLeftAccentBar(cctx, 0, 0, CARD_H, accent);
 
+    // Matching circular avatar placeholder in EXACT LOD 2 slot (cx=40, cy=41, r=26) — zero photo/initials work!
+    const avatarSize = 52;
+    const avatarX = 14;
+    const avatarR = avatarSize / 2;
+    cctx.beginPath();
+    cctx.arc(avatarX + avatarR, CARD_H / 2, avatarR, 0, Math.PI * 2);
+    cctx.fillStyle = soft;
+    cctx.fill();
+    cctx.strokeStyle = isFocus ? T.cardBorderFocus : T.cardBorder;
+    cctx.lineWidth = isFocus ? 1.8 : 1.05;
+    cctx.stroke();
+
+    // Text column starts at exact tx = 76 (identical to LOD 2 & LOD 0 -> zero sideways jump!)
     const ps = this._getPersonStrings(p);
-    const nameFont = `600 14px ${FONT_STACK}`;
+    const tx = avatarX + avatarSize + 10; // 76
+    const maxTextW = CARD_W - tx - 10;    // 142
+
+    const nameFont = `600 13px ${FONT_STACK}`;
     cctx.fillStyle = T.textPrimary;
     cctx.font = nameFont;
     cctx.textAlign = 'left';
-    cctx.textBaseline = 'middle';
-    cctx.fillText(this.textCache.truncate(cctx, nameFont, p.display_name, CARD_W - 22), 13, CARD_H * 0.36);
+    cctx.textBaseline = 'top';
+    cctx.fillText(this.textCache.truncate(cctx, nameFont, p.display_name, maxTextW), tx, 12);
 
     if (ps.life) {
-      const lifeFont = `500 12px ${FONT_STACK}`;
+      const lifeFont = `500 11.5px ${FONT_STACK}`;
       cctx.fillStyle = T.textSecondary;
       cctx.font = lifeFont;
-      cctx.fillText(this.textCache.truncate(cctx, lifeFont, ps.life, CARD_W - 22), 13, CARD_H * 0.68);
+      cctx.fillText(this.textCache.truncate(cctx, lifeFont, ps.life, maxTextW), tx, 32);
     }
 
     cctx.restore();
-    entry.pad = pad;
+    entry.padX = padX;
+    entry.padTop = padTop;
     entry.w = cw;
     entry.h = ch;
     return entry;
@@ -3076,31 +3124,32 @@ export class TreeCanvas {
     const cw = CARD_W + padX * 2;
     const ch = CARD_H + padTop + padBot;
 
-    // On HiDPI (DPR 2): two-tier atlas gives 476 slots at mid-zoom (0.45-0.78) + 160 native 2x slots at close zoom (0.78-1.25)!
-    // On DPR 1: single 1.0x atlas with 480 slots across 0.45-1.25. All pages strictly <= 2048x2048!
-    const useMid = dpr > 1 && this.cam.scale < 0.78;
-    const sc = useMid ? 1.15 : dpr;
+    // Two-tier sharpness-matched LOD 2 atlases (640+ mid slots, compact ~1.1 MB lazy pages, ZERO LRU thrash at 28-45%!):
+    // - DPR 2: mid (0.28..0.65) @ 1.05x (10/page, 640 slots, <=1.9x downscale!) + high (0.65..1.25) @ 2.0x (6/page, 180 slots)
+    // - DPR 1: mid (0.28..0.58) @ 0.65x (24/page, 648 slots, crisp at 28-35%!) + high (0.58..1.25) @ 1.0x (10/page, 640 slots)
+    const useMid = this._useMidLod2Atlas();
+    const sc = useMid ? (dpr > 1 ? 1.05 : 0.65) : dpr;
     const slotW = Math.ceil(cw * sc);
     const slotH = Math.ceil(ch * sc);
 
     let atlas;
     if (useMid) {
       if (!this._cardAtlasMid || this._cardAtlasMidDpr !== dpr) {
-        // Compact ~552x575 (1.2 MB) lazy pages: 10 slots/page x up to 48 pages = 480 slots, tiny sync cost!
-        const cols = Math.max(1, Math.floor(580 / slotW));
-        const rows = Math.max(1, Math.floor(580 / slotH));
-        this._cardAtlasMid = new SpriteAtlas(slotW, slotH, cols, rows, Math.ceil(480 / (cols * rows)));
+        const targetW = dpr > 1 ? 560 : 520;
+        const targetH = dpr > 1 ? 580 : 560;
+        const cols = Math.max(1, Math.floor(targetW / slotW));
+        const rows = Math.max(1, Math.floor(targetH / slotH));
+        this._cardAtlasMid = new SpriteAtlas(slotW, slotH, cols, rows, Math.ceil(640 / (cols * rows)));
         this._cardAtlasMidDpr = dpr;
       }
       atlas = this._cardAtlasMid;
     } else {
       if (!this._cardAtlasHigh || this._cardAtlasHighDpr !== dpr) {
-        // Compact lazy pages: DPR 1 -> 480x500 (10/page, 480 cap); DPR 2 -> 960x600 (6/page, 180 cap)
-        const target = dpr <= 1 ? 520 : 980;
-        const targetH = dpr <= 1 ? 520 : 620;
-        const cols = Math.max(1, Math.floor(target / slotW));
+        const targetW = dpr <= 1 ? 520 : 980;
+        const targetH = dpr <= 1 ? 560 : 620;
+        const cols = Math.max(1, Math.floor(targetW / slotW));
         const rows = Math.max(1, Math.floor(targetH / slotH));
-        const cap = dpr <= 1 ? 480 : 180;
+        const cap = dpr <= 1 ? 640 : 180;
         this._cardAtlasHigh = new SpriteAtlas(slotW, slotH, cols, rows, Math.ceil(cap / (cols * rows)));
         this._cardAtlasHighDpr = dpr;
       }
@@ -3253,7 +3302,7 @@ export class TreeCanvas {
     // LOD 1: Compact mid-zoom card via pre-warmed SpriteAtlas (1 drawImage, ZERO path/text per frame!)
     if (lod === 1) {
       if (sprite) {
-        ctx.drawImage(sprite.canvas, sprite.sx, sprite.sy, sprite.sw, sprite.sh, x - sprite.pad, y - sprite.pad, sprite.w, sprite.h);
+        ctx.drawImage(sprite.canvas, sprite.sx, sprite.sy, sprite.sw, sprite.sh, x - sprite.padX, y - sprite.padTop, sprite.w, sprite.h);
       } else {
         this._drawLod0Sprite(ctx, x, y, n, p, T, isSelected, isFocus, hasFocusBadge, isActiveLca, isActiveShort, isActiveBlood, sprites);
       }
@@ -3284,10 +3333,10 @@ export class TreeCanvas {
         ctx.drawImage(sprite.canvas, sprite.sx, sprite.sy, sprite.sw, sprite.sh, x - sprite.padX, y - sprite.padTop, sprite.w, sprite.h);
       } else {
         // Smooth progressive placeholder: reuse cached LOD 1 sprite if available, else styled LOD 0 mini-card!
-        const lod1Key = `${p.id}|${this.themeName}|${bgColor}|${borderColor}|${borderW}`;
+        const lod1Key = this._makeLod1Key(p, bgColor, borderColor, borderW, isFocus);
         const fallbackLod1 = this._lod1Atlas?.peek(lod1Key);
         if (fallbackLod1) {
-          ctx.drawImage(fallbackLod1.canvas, fallbackLod1.sx, fallbackLod1.sy, fallbackLod1.sw, fallbackLod1.sh, x - fallbackLod1.pad, y - fallbackLod1.pad, fallbackLod1.w, fallbackLod1.h);
+          ctx.drawImage(fallbackLod1.canvas, fallbackLod1.sx, fallbackLod1.sy, fallbackLod1.sw, fallbackLod1.sh, x - fallbackLod1.padX, y - fallbackLod1.padTop, fallbackLod1.w, fallbackLod1.h);
         } else {
           this._drawLod0Sprite(ctx, x, y, n, p, T, isSelected, isFocus, hasFocusBadge, isActiveLca, isActiveShort, isActiveBlood, sprites);
         }
@@ -3409,22 +3458,24 @@ export class TreeCanvas {
     }
     } // end live-vector LOD 2 fallback
 
-    // Directional expand/navigate branch badges
+    // Directional expand/navigate branch badges (drawn only at comfortable-tap zoom — matches hitTest!)
     const showPlus = this._shouldShowPlus(n);
-    if (n.hiddenUp > 0) {
-      const isHov = this.hoveredBadge?.node?.key === n.key && this.hoveredBadge?.dir === 'up';
-      const bp = this._getAncBadgePos(n);
-      this._drawExpandPill(ctx, bp.x, bp.y, `${bp.arrow} ${n.hiddenUp}`, isHov, T);
-    }
-    if (n.hiddenDown > 0) {
-      const isHov = this.hoveredBadge?.node?.key === n.key && this.hoveredBadge?.dir === 'down';
-      const bp = this._getDescBadgePos(n);
-      this._drawExpandPill(ctx, bp.x, bp.y, `${bp.arrow} ${n.hiddenDown}`, isHov, T);
+    if (this.cam.scale >= EXPAND_PILL_MIN_SCALE) {
+      if (n.hiddenUp > 0) {
+        const isHov = this.hoveredBadge?.node?.key === n.key && this.hoveredBadge?.dir === 'up';
+        const bp = this._getAncBadgePos(n);
+        this._drawExpandPill(ctx, bp.x, bp.y, `${bp.arrow} ${n.hiddenUp}`, isHov, T);
+      }
+      if (n.hiddenDown > 0) {
+        const isHov = this.hoveredBadge?.node?.key === n.key && this.hoveredBadge?.dir === 'down';
+        const bp = this._getDescBadgePos(n);
+        this._drawExpandPill(ctx, bp.x, bp.y, `${bp.arrow} ${n.hiddenDown}`, isHov, T);
+      }
     }
 
     // Merged-mode Focus (#1, #2...) and Common Ancestor Crown badges
     if (hasFocusBadge || isActiveLca) {
-      this._drawMergedCardBadges(ctx, n, x, y, focusColor, isActiveLca, T, false);
+      this._drawMergedCardBadges(ctx, n, x, y, focusColor, isActiveLca, T, this.cam.scale < 0.42);
     }
 
     // Admin-only '+' quick-add relative button (uses cached circular shadow sprite!)
