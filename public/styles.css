@@ -197,6 +197,7 @@ body.drawer-open #minimap-canvas {
 .mobile-section-label,
 .depth-label-full,
 .mobile-menu-backdrop,
+.inspector-backdrop,
 .icon-btn-sm.insp-close-mobile {
   display: none;
 }
@@ -2451,19 +2452,27 @@ body.drawer-open #minimap-canvas {
     text-align: center;
   }
 
-  /* Mobile Person Inspector — sleek full-width bottom-sheet drawer */
+  /* Mobile Person Inspector — full-width bottom-sheet drawer cleanly ABOVE .topbar (z-index 55) */
+  .inspector-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(12, 14, 18, 0.44);
+    z-index: 61;
+  }
   .inspector {
-    top: calc(var(--safe-top) + 12px);
+    top: calc(var(--safe-top) + 10px);
     left: 0;
     right: 0;
     bottom: 0;
     width: 100%;
     max-width: 100%;
-    border-radius: 18px 18px 0 0;
+    border-radius: 16px 16px 0 0;
     border-left: none;
     border-right: none;
     border-bottom: none;
-    z-index: 50;
+    box-shadow: 0 -4px 28px rgba(0, 0, 0, 0.24);
+    z-index: 62;
   }
   .inspector-scroll {
     padding: 14px 14px calc(22px + var(--safe-bottom));
@@ -2699,42 +2708,6 @@ body.drawer-open #minimap-canvas {
 
 /* Narrow Portrait Phones <= 560px (360px–430px) */
 @media (max-width: 560px) {
-  /* 2-row Inspector Header so EN/NL buttons never clip on 360px */
-  .inspector-top {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
-    padding: 10px 12px;
-  }
-  .inspector-top-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  .icon-btn-sm.insp-close-mobile {
-    display: inline-flex;
-    width: 36px;
-    height: 36px;
-    font-size: 14px;
-  }
-  .insp-close-desktop {
-    display: none;
-  }
-  .inspector-top-actions {
-    display: grid;
-    grid-template-columns: 1fr 1.15fr 0.9fr;
-    gap: 6px;
-    width: 100%;
-  }
-  .inspector-top-actions .btn-sm {
-    min-height: 38px;
-    padding: 6px 8px;
-    font-size: 12.5px;
-    text-align: center;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
 
   /* Single-column forms on narrow phones */
   .form-row,
@@ -3800,7 +3773,7 @@ body.drawer-open #minimap-canvas {
     gap: 4px;
   }
 }
-@media (max-width: 1320px) {
+@media (min-width: 901px) and (max-width: 1320px) {
   .btn-connect {
     padding: 0 7px;
     font-size: 11.3px;
@@ -4586,8 +4559,98 @@ body.drawer-open #minimap-canvas {
   padding: 5px 8px;
   font-size: 11.8px;
 }
+@media (max-width: 900px) {
+  /* Guarantee mobile search fills the full width between brand icon and menu button */
+  .topbar .search-wrap {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: none;
+  }
+}
+
 @media (max-width: 768px) {
   .compare-bar {
     width: auto;
+  }
+
+  /* Crisp 2-row Mobile/Small-Tablet Inspector Header across ALL <= 768px widths */
+  .inspector-top {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 9px;
+    padding: 10px 14px 11px;
+  }
+  .inspector-top-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 40px;
+  }
+  .inspector-kicker {
+    font-size: 12.5px;
+  }
+  .icon-btn-sm.insp-close-mobile {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 40px;
+    height: 40px;
+    font-size: 16px;
+    font-weight: 700;
+    border-radius: 10px;
+    background: var(--surface-solid);
+    border: 1.5px solid var(--border-strong);
+    color: var(--text);
+    box-shadow: var(--shadow-sm);
+  }
+  .icon-btn-sm.insp-close-mobile:hover,
+  .icon-btn-sm.insp-close-mobile:active {
+    background: var(--surface-2);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .insp-close-desktop {
+    display: none;
+  }
+
+  /* 561px-768px: equal-width single row works cleanly for both 2-button (public) & 4-button (admin) */
+  .inspector-top-actions {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 7px;
+    width: 100%;
+  }
+  .inspector-top-actions .btn-sm {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 40px;
+    padding: 7px 10px;
+    font-size: 13px;
+    text-align: center;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+@media (max-width: 560px) {
+  .inspector-top {
+    padding: 10px 12px 11px;
+    gap: 8px;
+  }
+  /* Balanced 2-col grid: 1 crisp row for Public/Reader (2 btns), 2x2 grid for Admin (4 btns) — zero 3+1 wrap! */
+  .inspector-top-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+    width: 100%;
+  }
+  .inspector-top-actions .btn-sm {
+    flex: none;
+    width: 100%;
+    min-height: 40px;
+    padding: 7px 8px;
+    font-size: 12.8px;
   }
 }

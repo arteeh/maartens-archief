@@ -189,21 +189,32 @@ function createOffscreenCanvas(w, h) {
 // Fixed-slot GPU Texture Atlas: packs many sprites into 1-2 permanent offscreen canvases
 // (eliminates hundreds of per-card/per-portrait VkImage surfaces & GPU allocation stalls!)
 class SpriteAtlas {
-  constructor(slotW, slotH, cols, rows, pages = 1) {
+  constructor(slotW, slotH, cols, rows, maxPages = 1) {
     this.slotW = slotW;
     this.slotH = slotH;
     this.cols = cols;
     this.rows = rows;
     this.perPage = cols * rows;
-    this.capacity = this.perPage * pages;
+    this.maxPages = Math.max(1, maxPages);
+    this.capacity = this.perPage * this.maxPages;
     this.pages = [];
-    for (let i = 0; i < pages; i++) {
-      const c = createOffscreenCanvas(slotW * cols, slotH * rows);
-      this.pages.push({ canvas: c, ctx: c.getContext('2d') });
-    }
-    this.entries = new Map(); // key -> { pageIdx, slotIdx, sx, sy }
+    this.entries = new Map(); // key -> { pageIdx, slotIdx, canvas, ctx, sx, sy, sw, sh }
     this.freeSlots = [];
-    for (let i = this.capacity - 1; i >= 0; i--) this.freeSlots.push(i);
+    this._addPage();
+  }
+
+  _addPage() {
+    const pageIdx = this.pages.length;
+    const c = createOffscreenCanvas(this.slotW * this.cols, this.slotH * this.rows);
+    this.pages.push({ canvas: c, ctx: c.getContext('2d') });
+    const base = pageIdx * this.perPage;
+    for (let i = this.perPage - 1; i >= 0; i--) {
+      this.freeSlots.push(base + i);
+    }
+  }
+
+  peek(key) {
+    return this.entries.get(key) || null;
   }
 
   get(key) {
@@ -218,6 +229,9 @@ class SpriteAtlas {
   allocate(key) {
     let slotIdx;
     if (this.freeSlots.length > 0) {
+      slotIdx = this.freeSlots.pop();
+    } else if (this.pages.length < this.maxPages) {
+      this._addPage();
       slotIdx = this.freeSlots.pop();
     } else {
       const oldestKey = this.entries.keys().next().value;
@@ -242,7 +256,8 @@ class SpriteAtlas {
   clear() {
     this.entries.clear();
     this.freeSlots.length = 0;
-    for (let i = this.capacity - 1; i >= 0; i--) this.freeSlots.push(i);
+    const allocatedSlots = this.pages.length * this.perPage;
+    for (let i = allocatedSlots - 1; i >= 0; i--) this.freeSlots.push(i);
   }
 }
 
@@ -275,7 +290,8 @@ class ImageCache {
     const img = this.get(url);
     if (!img) return null;
     if (!this.portraitAtlas) {
-      this.portraitAtlas = new SpriteAtlas(this.portraitSlotPx, this.portraitSlotPx, 10, 10, 1);
+      // Compact 512x512 (1 MB) lazy pages: 16 portraits/page, up to 256 portraits, minimal texture-sync cost!
+      this.portraitAtlas = new SpriteAtlas(this.portraitSlotPx, this.portraitSlotPx, 4, 4, 16);
     }
     let entry = this.portraitAtlas.get(url);
     if (entry) return entry;
@@ -620,8 +636,13 @@ export class TreeCanvas {
     this._gridKey = '';
     this._sprites = null;
     this._spritesKey = '';
-    this._cardAtlas = null;
-    this._cardAtlasDpr = 0;
+    this._lod1Atlas = null;
+    this._lod1AtlasDpr = 0;
+    this._cardAtlasMid = null;
+    this._cardAtlasMidDpr = 0;
+    this._cardAtlasHigh = null;
+    this._cardAtlasHighDpr = 0;
+    this._expandPillCache = new Map();
     this._fanCacheCanvas = null;
     this._fanCacheMeta = null;
     this._fanCacheKey = '';
@@ -647,10 +668,17 @@ export class TreeCanvas {
     this._cachedInsets = null;
   }
 
+  _clearCardAtlases() {
+    if (this._lod1Atlas) this._lod1Atlas.clear();
+    if (this._cardAtlasMid) this._cardAtlasMid.clear();
+    if (this._cardAtlasHigh) this._cardAtlasHigh.clear();
+  }
+
   invalidateTextCache() {
     this.textCache.clear();
     this._personTextCache.clear();
-    if (this._cardAtlas) this._cardAtlas.clear();
+    this._clearCardAtlases();
+    this._expandPillCache.clear();
     this._fanCacheDirty = true;
     this.requestRender();
   }
@@ -687,10 +715,9 @@ export class TreeCanvas {
     const T = THEMES[this.themeName];
     const dpr = this.dpr;
 
-    const makeCardShadow = (blur, offsetY) => {
-      const pad = 24;
-      const cw = CARD_W + pad * 2;
-      const ch = CARD_H + pad * 2;
+    const makeCardShadow = (blur, offsetY, padX = 24, padTop = 24, padBot = 24) => {
+      const cw = CARD_W + padX * 2;
+      const ch = CARD_H + padTop + padBot;
       const canvas = createOffscreenCanvas(cw * dpr, ch * dpr);
       const sctx = canvas.getContext('2d');
       sctx.scale(dpr, dpr);
@@ -698,7 +725,7 @@ export class TreeCanvas {
       sctx.shadowBlur = blur;
       sctx.shadowOffsetX = 0;
       sctx.shadowOffsetY = offsetY;
-      roundRectPath(sctx, pad, pad, CARD_W, CARD_H, 10);
+      roundRectPath(sctx, padX, padTop, CARD_W, CARD_H, 10);
       sctx.fillStyle = T.cardBg;
       sctx.fill();
       // Punch out interior so semi-transparent/dimmed cards never darken
@@ -706,10 +733,10 @@ export class TreeCanvas {
       sctx.shadowBlur = 0;
       sctx.shadowOffsetY = 0;
       sctx.globalCompositeOperation = 'destination-out';
-      roundRectPath(sctx, pad, pad, CARD_W, CARD_H, 10);
+      roundRectPath(sctx, padX, padTop, CARD_W, CARD_H, 10);
       sctx.fillStyle = '#000';
       sctx.fill();
-      return { canvas, pad, w: cw, h: ch };
+      return { canvas, pad: padX, padX, padTop, padBot, w: cw, h: ch };
     };
 
     const makeCircleShadow = (radius, blur, offsetY) => {
@@ -738,13 +765,111 @@ export class TreeCanvas {
       return { canvas, half: c, size: dim };
     };
 
+    // Pre-rendered styled LOD 0 miniature profile cards packed into ONE tiny GPU atlas!
+    const buildLod0Atlas = () => {
+      const isDark = this.themeName === 'dark';
+      const pad = 4;
+      const cw = CARD_W + pad * 2;
+      const ch = CARD_H + pad * 2;
+      const sc = 0.55 * dpr; // Crisp at 10-22% zoom on both DPR 1 & DPR 2 (<1024px total!)
+      const slotW = Math.ceil(cw * sc);
+      const slotH = Math.ceil(ch * sc);
+      const cols = 4;
+      const rows = 5;
+      const canvas = createOffscreenCanvas(slotW * cols, slotH * rows);
+      const sctx = canvas.getContext('2d');
+
+      const nameBarColor = isDark ? 'rgba(238, 241, 245, 0.70)' : 'rgba(31, 35, 40, 0.68)';
+      const dateBarColor = isDark ? 'rgba(163, 174, 189, 0.42)' : 'rgba(92, 99, 106, 0.40)';
+      const baseBorder = isDark ? '#3e4756' : '#cfc6b6';
+
+      const specs = [
+        { k: 'M', bg: T.cardBg, border: baseBorder, bw: 4.0, accent: T.male, avBg: T.maleSoft },
+        { k: 'F', bg: T.cardBg, border: baseBorder, bw: 4.0, accent: T.female, avBg: T.femaleSoft },
+        { k: 'U', bg: T.cardBg, border: baseBorder, bw: 4.0, accent: T.other, avBg: T.otherSoft },
+        { k: 'focus_M', bg: T.cardBg, border: T.cardBorderFocus, bw: 8.0, accent: T.male, avBg: T.maleSoft },
+        { k: 'focus_F', bg: T.cardBg, border: T.cardBorderFocus, bw: 8.0, accent: T.female, avBg: T.femaleSoft },
+        { k: 'focus_U', bg: T.cardBg, border: T.cardBorderFocus, bw: 8.0, accent: T.other, avBg: T.otherSoft },
+        { k: 'sel_M', bg: T.cardBgSelected, border: T.cardBorderSelected, bw: 8.5, accent: T.male, avBg: T.maleSoft },
+        { k: 'sel_F', bg: T.cardBgSelected, border: T.cardBorderSelected, bw: 8.5, accent: T.female, avBg: T.femaleSoft },
+        { k: 'sel_U', bg: T.cardBgSelected, border: T.cardBorderSelected, bw: 8.5, accent: T.other, avBg: T.otherSoft },
+        { k: 'lca', bg: T.connect.lcaBg, border: T.connect.lcaBorder, bw: 8.5, accent: T.connect.lcaBorder, avBg: isDark ? 'rgba(229, 154, 69, 0.25)' : 'rgba(201, 136, 29, 0.22)' },
+        { k: 'lca_all', bg: T.connect.lcaBg, border: T.connect.lcaSharedBorder, bw: 9.0, accent: T.connect.lcaSharedBorder, avBg: isDark ? 'rgba(244, 101, 133, 0.25)' : 'rgba(189, 44, 78, 0.20)' },
+        { k: 'path_short', bg: T.cardBg, border: T.connect.shortest, bw: 6.5, accent: T.connect.shortest, avBg: isDark ? 'rgba(245, 166, 56, 0.20)' : 'rgba(212, 122, 20, 0.16)' },
+        { k: 'path_blood', bg: T.cardBg, border: T.connect.blood, bw: 6.5, accent: T.connect.blood, avBg: isDark ? 'rgba(244, 101, 133, 0.20)' : 'rgba(189, 44, 78, 0.16)' },
+      ];
+      for (let i = 0; i < T.connect.focusPalette.length; i++) {
+        const fc = T.connect.focusPalette[i];
+        specs.push({ k: `cmp_${i}`, bg: T.cardBg, border: fc, bw: 9.0, accent: fc, avBg: isDark ? 'rgba(255, 255, 255, 0.10)' : 'rgba(0, 0, 0, 0.06)' });
+      }
+
+      const map = Object.create(null);
+      const R = 12;
+      const stripeW = 16;
+
+      for (let i = 0; i < specs.length; i++) {
+        const sp = specs[i];
+        const col = i % cols;
+        const row = Math.floor(i / cols);
+        const sx = col * slotW;
+        const sy = row * slotH;
+
+        sctx.save();
+        sctx.setTransform(sc, 0, 0, sc, sx + pad * sc, sy + pad * sc);
+
+        // 1. Card body
+        roundRectPath(sctx, 0, 0, CARD_W, CARD_H, R);
+        sctx.fillStyle = sp.bg;
+        sctx.fill();
+
+        // 2. Bold left colored accent stripe (exact rounded left corners, ZERO clip!)
+        sctx.fillStyle = sp.accent;
+        sctx.beginPath();
+        sctx.moveTo(stripeW, 0);
+        sctx.lineTo(R, 0);
+        sctx.arcTo(0, 0, 0, R, R);
+        sctx.lineTo(0, CARD_H - R);
+        sctx.arcTo(0, CARD_H, R, CARD_H, R);
+        sctx.lineTo(stripeW, CARD_H);
+        sctx.closePath();
+        sctx.fill();
+
+        // 3. Subtle circular avatar placeholder tint
+        sctx.beginPath();
+        sctx.arc(44, CARD_H / 2, 16, 0, Math.PI * 2);
+        sctx.fillStyle = sp.avBg;
+        sctx.fill();
+
+        // 4. Clean skeleton text bars where name & dates live
+        roundRectPath(sctx, 72, 19, 118, 12.5, 6);
+        sctx.fillStyle = nameBarColor;
+        sctx.fill();
+
+        roundRectPath(sctx, 72, 43, 76, 9.5, 4.5);
+        sctx.fillStyle = dateBarColor;
+        sctx.fill();
+
+        // 5. Crisp outer border (frames normal, focus, selected, connect & LCA cleanly)
+        roundRectPath(sctx, 0, 0, CARD_W, CARD_H, R);
+        sctx.strokeStyle = sp.border;
+        sctx.lineWidth = sp.bw;
+        sctx.stroke();
+
+        sctx.restore();
+        map[sp.k] = { sx, sy };
+      }
+
+      return { canvas, sw: slotW, sh: slotH, pad, w: cw, h: ch, map };
+    };
+
     this._sprites = {
-      cardNormal: makeCardShadow(8, 2),
-      cardElevated: makeCardShadow(16, 4),
+      cardNormal: makeCardShadow(8, 2, 12, 10, 14),
+      cardElevated: makeCardShadow(16, 4, 24, 24, 24),
       plusNormal: makeCircleShadow(10.5, 5, 2),
       plusHover: makeCircleShadow(10.5, 10, 2),
       fanCenterNormal: makeCircleShadow(fanR, 12, 3),
       fanCenterHover: makeCircleShadow(fanR, 20, 3),
+      lod0: buildLod0Atlas(),
     };
     this._spritesKey = key;
     return this._sprites;
@@ -786,7 +911,8 @@ export class TreeCanvas {
       this.themeName = next;
       this._sprites = null;
       this._gridKey = '';
-      if (this._cardAtlas) this._cardAtlas.clear();
+      this._clearCardAtlases();
+      this._expandPillCache.clear();
       this._fanCacheDirty = true;
       this._minimapDirty = true;
     }
@@ -803,7 +929,7 @@ export class TreeCanvas {
     this.hoveredBadge = null;
     this.hoveredPlus = null;
     this._personTextCache.clear();
-    if (this._cardAtlas) this._cardAtlas.clear();
+    this._clearCardAtlases();
     this._fanCacheDirty = true;
     this._minimapDirty = true;
     this._cachedInsets = null;
@@ -1084,8 +1210,8 @@ export class TreeCanvas {
       }
     }
 
-    // Check expand badges when zoomed in enough
-    if (this.cam.scale >= 0.38) {
+    // Check expand badges when zoomed in enough (matches LOD 2 draw threshold)
+    if (this.cam.scale >= 0.45) {
       const bxHalf = Math.max(22, (isTouch ? 26 : 22) / this.cam.scale);
       const byHalf = Math.max(12, (isTouch ? 22 : 12) / this.cam.scale);
       for (let i = candidates.length - 1; i >= 0; i--) {
@@ -1206,7 +1332,6 @@ export class TreeCanvas {
     this.cam.x = wx - (screenX - this.width / 2) / newScale;
     this.cam.y = wy - (screenY - this.height / 2) / newScale;
     this.requestRender();
-    this._notifyZoomChange(newScale);
   }
 
   resize() {
@@ -1216,7 +1341,8 @@ export class TreeCanvas {
       this.dpr = newDpr;
       this._sprites = null;
       this._gridKey = '';
-      if (this._cardAtlas) this._cardAtlas.clear();
+      this._clearCardAtlases();
+      this._expandPillCache.clear();
       this._fanCacheDirty = true;
       this.imageCache.clearCircleSprites();
     }
@@ -1284,7 +1410,9 @@ export class TreeCanvas {
         this.dragMoved = false;
         this.dragPointerType = e.pointerType || 'mouse';
         this.dragStart = { x: e.clientX, y: e.clientY, camX: this.cam.x, camY: this.cam.y };
-        this.canvas.style.cursor = 'grabbing';
+        if (e.pointerType !== 'touch' && this.canvas.style.cursor !== 'grabbing') {
+          this.canvas.style.cursor = 'grabbing';
+        }
       } else if (this.pointers.size === 2) {
         const pts = [...this.pointers.values()];
         this.isDragging = true;
@@ -1380,7 +1508,10 @@ export class TreeCanvas {
       const sx = e.clientX - this._canvasRect.left;
       const sy = e.clientY - this._canvasRect.top;
       const hit = this.hitTest(sx, sy, wasTouch);
-      this.canvas.style.cursor = (hit.node || hit.plus) ? 'pointer' : 'grab';
+      if (!wasTouch) {
+        const nextCursor = (hit.node || hit.plus) ? 'pointer' : 'grab';
+        if (this.canvas.style.cursor !== nextCursor) this.canvas.style.cursor = nextCursor;
+      }
 
       if (!this.dragMoved && e.type !== 'pointercancel') {
         if (hit.plus) {
@@ -1500,6 +1631,7 @@ export class TreeCanvas {
     const ctx = this.ctx;
     const T = THEMES[this.themeName];
     const { width, height, dpr, cam } = this;
+    this._notifyZoomChange(cam.scale);
 
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1579,11 +1711,14 @@ export class TreeCanvas {
 
     const isMergedMode = this.layout.mode === 'merged' && !!this.layout.connectionOverlay;
 
-    // 4. Child / Parent-to-Child Connectors (batched base pass + highlighted/special pass)
+    // 4. Child / Parent-to-Child Connectors (batched base + highlighted passes for BOTH vertical & horizontal!)
     const lineWidth = Math.max(1.3, Math.min(2.2, 1.6 / Math.sqrt(Math.max(0.25, cam.scale))));
     const batchedVertBase = [];
     const batchedVertAdopted = [];
     const specialVertEdges = [];
+    const batchedHorizBase = [];
+    const batchedHorizHiAnc = [];
+    const batchedHorizHiDesc = [];
 
     for (const e of this.layout.childEdges) {
       if (e.type === 'compass-bridge') {
@@ -1597,7 +1732,17 @@ export class TreeCanvas {
         if (maxX < viewLeft || minX > viewRight || e.spanMaxY < viewTop || e.spanMinY > viewBottom) {
           continue;
         }
-        this._drawHorizChildEdge(ctx, e, T, lineWidth, hasLineageHighlight, activeId, ancSet, descSet);
+        if (!hasLineageHighlight) {
+          batchedHorizBase.push(e);
+        } else {
+          const parentInAnc = e.parentIds.some(pid => ancSet.has(pid));
+          const parentIsActiveOrDesc = e.parentIds.some(pid => pid === activeId || descSet.has(pid));
+          const anyChildAnc = e.children.some(c => c.childId === activeId || ancSet.has(c.childId));
+          const anyChildDesc = e.children.some(c => descSet.has(c.childId));
+          if (parentInAnc && anyChildAnc) batchedHorizHiAnc.push(e);
+          else if (parentIsActiveOrDesc && anyChildDesc) batchedHorizHiDesc.push(e);
+          else batchedHorizBase.push(e);
+        }
         continue;
       }
 
@@ -1726,6 +1871,17 @@ export class TreeCanvas {
       }
     }
 
+    // Draw batched horizontal child edges (1 stroke per uniform style instead of 150-380+ calls!)
+    if (batchedHorizBase.length) {
+      this._drawBatchedHorizEdges(ctx, batchedHorizBase, (hasLineageHighlight || isMergedMode) ? T.edgeDim : T.edge, lineWidth);
+    }
+    if (batchedHorizHiAnc.length) {
+      this._drawBatchedHorizEdges(ctx, batchedHorizHiAnc, T.edgeHighlightAnc, lineWidth * 1.65);
+    }
+    if (batchedHorizHiDesc.length) {
+      this._drawBatchedHorizEdges(ctx, batchedHorizHiDesc, T.edgeHighlightDesc, lineWidth * 1.65);
+    }
+
     // 5. Marriage / Partnership Bars (batched straight base bars + special/highlighted bars)
     const batchedMarriages = [];
     const specialMarriages = [];
@@ -1852,14 +2008,16 @@ export class TreeCanvas {
       }
     }
 
-    // 6. Person Cards (culled + LOD!)
+    // 6. Person Cards (culled + Styled LOD 0 + Cached LOD 1 + Expanded Baked-Shadow LOD 2 + Progressive Budget!)
     const lod = cam.scale < 0.22 ? 0 : (cam.scale < 0.45 ? 1 : 2);
-    const sprites = lod === 2 ? this._ensureSprites() : null;
+    const sprites = this._ensureSprites();
     const hw = CARD_W / 2;
     const hh = CARD_H / 2;
 
     if (lod === 0) {
-      // Ultra-fast LOD 0: ZERO save/restore per card!
+      // Ultra-fast Styled LOD 0: 1 atlas drawImage per visible mini-profile card, ZERO path/text work!
+      const showShort = this.connectLayer === 'both' || this.connectLayer === 'shortest';
+      const showBlood = this.connectLayer === 'both' || this.connectLayer === 'blood';
       let curAlpha = 1;
       for (const n of this.layout.nodes) {
         if (n.x + hw < viewLeft || n.x - hw > viewRight || n.y + hh < viewTop || n.y - hh > viewBottom) continue;
@@ -1868,34 +2026,125 @@ export class TreeCanvas {
         const isSelected = p.id === activeId;
         const isFocus = p.id === this.focusId;
         const hasFocusBadge = isMergedMode && typeof n.focusIndex === 'number' && n.focusIndex >= 0;
-        const isActiveLca = isMergedMode && (this.connectLayer === 'both' || this.connectLayer === 'blood') && !!n.isLca;
+        const isActiveShort = isMergedMode && showShort && !!n.onShortestPath;
+        const isActiveBlood = isMergedMode && showBlood && !!n.onBloodPath;
+        const isActiveLca = isMergedMode && showBlood && !!n.isLca;
         let alpha = 1;
         if (isMergedMode) {
-          const isKey = hasFocusBadge || isActiveLca ||
-            ((this.connectLayer === 'both' || this.connectLayer === 'shortest') && !!n.onShortestPath) ||
-            ((this.connectLayer === 'both' || this.connectLayer === 'blood') && !!n.onBloodPath);
-          if (!isSelected && !isKey) alpha = 0.72;
+          const isKey = hasFocusBadge || isActiveLca || isActiveShort || isActiveBlood;
+          if (!isSelected && !isKey) alpha = 0.66;
         } else if (hasLineageHighlight && !isSelected && !ancSet.has(p.id) && !descSet.has(p.id) && !this.lineage.immediate.has(p.id)) {
-          alpha = 0.42;
+          alpha = 0.38;
         }
         if (alpha !== curAlpha) {
           ctx.globalAlpha = alpha;
           curAlpha = alpha;
         }
-        if (hasFocusBadge) ctx.fillStyle = T.connect.focusPalette[n.focusIndex % T.connect.focusPalette.length];
-        else if (isActiveLca) ctx.fillStyle = T.connect.lcaBorder;
-        else if (isSelected) ctx.fillStyle = T.cardBorderSelected;
-        else if (isFocus) ctx.fillStyle = T.cardBorderFocus;
-        else ctx.fillStyle = p.sex === 'M' ? T.male : (p.sex === 'F' ? T.female : T.other);
-        ctx.fillRect(n.x - hw, n.y - hh, CARD_W, CARD_H);
+        this._drawLod0Sprite(ctx, n.x - hw, n.y - hh, n, p, T, isSelected, isFocus, hasFocusBadge, isActiveLca, isActiveShort, isActiveBlood, sprites);
       }
       if (curAlpha !== 1) ctx.globalAlpha = 1;
     } else {
+      // Collect visible nodes first so we run TWO CLEAN PASSES:
+      // Pass A: Pre-rasterize up to budget uncached sprites into compact ~512px atlas pages (ZERO interleaved blits!)
+      // Pass B: Pure read-only blits onto main canvas (at most ONE 1 MB page sync per frame!)
+      const visibleItems = [];
+      const showShortest = this.connectLayer === 'both' || this.connectLayer === 'shortest';
+      const showBlood = this.connectLayer === 'both' || this.connectLayer === 'blood';
+      const useLod2Sprite = lod === 2 && cam.scale <= 1.25;
+
       for (const n of this.layout.nodes) {
         if (n.x + hw < viewLeft || n.x - hw > viewRight || n.y + hh < viewTop || n.y - hh > viewBottom) continue;
         const p = this.graph?.personById.get(n.personId);
         if (!p) continue;
-        this._drawNode(ctx, n, p, T, lod, hasLineageHighlight, isMergedMode, sprites);
+
+        const isSelected = p.id === activeId;
+        const isFocus = p.id === this.focusId;
+        const isQuickAdd = this.quickAddNodeKey === n.key;
+        const isHovered = this.hoveredNode?.key === n.key;
+        const isAnc = hasLineageHighlight && ancSet.has(p.id);
+        const isDesc = hasLineageHighlight && descSet.has(p.id);
+        const hasFocusBadge = isMergedMode && typeof n.focusIndex === 'number' && n.focusIndex >= 0;
+        const focusColor = hasFocusBadge ? T.connect.focusPalette[n.focusIndex % T.connect.focusPalette.length] : null;
+        const isActiveShort = isMergedMode && showShortest && !!n.onShortestPath;
+        const isActiveBlood = isMergedMode && showBlood && !!n.onBloodPath;
+        const isActiveLca = isMergedMode && showBlood && !!n.isLca;
+        const isKeyMergedNode = hasFocusBadge || isActiveShort || isActiveBlood || isActiveLca;
+        const isElevated = isHovered || isSelected || hasFocusBadge || isActiveLca;
+        const isPriority = isElevated || isFocus || isQuickAdd;
+
+        let isDimmed = false;
+        let dimAlpha = 0.42;
+        if (isMergedMode) {
+          if (!isQuickAdd && !isSelected && !isHovered && !isKeyMergedNode) {
+            isDimmed = true;
+            dimAlpha = hasLineageHighlight && (isAnc || isDesc || this.lineage.immediate.has(p.id)) ? 0.88 : 0.72;
+          }
+        } else {
+          isDimmed = !isQuickAdd && hasLineageHighlight && !isSelected && !isAnc && !isDesc && !this.lineage.immediate.has(p.id);
+        }
+
+        const bgColor = isSelected ? T.cardBgSelected : (isHovered ? T.cardBgHover : T.cardBg);
+        let borderColor = T.cardBorder;
+        let borderW = 1.25;
+        if (isQuickAdd) { borderColor = T.cardBorderFocus; borderW = 2.8; }
+        else if (hasFocusBadge) { borderColor = focusColor; borderW = isSelected ? 3.0 : 2.6; }
+        else if (isActiveLca) { borderColor = n.isSharedAllLca ? T.connect.lcaSharedBorder : T.connect.lcaBorder; borderW = isSelected ? 2.8 : 2.4; }
+        else if (isSelected) { borderColor = T.cardBorderSelected; borderW = 2.4; }
+        else if (isActiveShort && isActiveBlood) { borderColor = T.connect.shortest; borderW = 2.0; }
+        else if (isActiveShort) { borderColor = T.connect.shortest; borderW = 1.9; }
+        else if (isActiveBlood) { borderColor = T.connect.blood; borderW = 1.8; }
+        else if (isFocus) { borderColor = T.cardBorderFocus; borderW = 2.2; }
+        else if (isHovered) { borderColor = T.cardBorderHover; borderW = 1.8; }
+        else if (hasLineageHighlight && isAnc) { borderColor = T.edgeHighlightAnc; borderW = 1.6; }
+        else if (hasLineageHighlight && isDesc) { borderColor = T.edgeHighlightDesc; borderW = 1.6; }
+
+        visibleItems.push({
+          n, p, isSelected, isFocus, isQuickAdd, isHovered,
+          hasFocusBadge, focusColor, isActiveShort, isActiveBlood, isActiveLca,
+          isElevated, isPriority, isDimmed, dimAlpha, bgColor, borderColor, borderW,
+          sprite: null,
+        });
+      }
+
+      // Pass A: Warm sprites within tight per-frame time/count budget (ZERO main-canvas blits during writes!)
+      const rasterBudget = {
+        count: 0,
+        t0: performance.now(),
+        maxCount: lod === 1 ? 20 : 10,
+        minCount: 1,
+        maxMs: 3.2,
+        needsMore: false,
+      };
+      if (lod === 1) {
+        for (const it of visibleItems) {
+          it.sprite = this._getLod1CardSprite(it.p, T, it.bgColor, it.borderColor, it.borderW, rasterBudget, it.isPriority);
+        }
+      } else if (useLod2Sprite) {
+        for (const it of visibleItems) {
+          if (it.isQuickAdd) continue;
+          it.sprite = this._getLod2CardSprite(it.n, it.p, T, it.bgColor, it.borderColor, it.borderW, it.isFocus, !it.isElevated, sprites, rasterBudget, it.isPriority);
+        }
+      }
+
+      // Pass B: Pure read-only blits onto main canvas!
+      let curAlpha = 1;
+      for (const it of visibleItems) {
+        const targetAlpha = it.isDimmed ? it.dimAlpha : 1;
+        if (targetAlpha !== curAlpha) {
+          ctx.globalAlpha = targetAlpha;
+          curAlpha = targetAlpha;
+        }
+        this._drawPreparedNode(ctx, it, T, lod, useLod2Sprite, sprites);
+      }
+      if (curAlpha !== 1) ctx.globalAlpha = 1;
+
+      if (rasterBudget.needsMore) {
+        const cap = lod === 1
+          ? (this._lod1Atlas?.capacity || 300)
+          : ((cam.scale < 0.78 && this.dpr > 1) ? (this._cardAtlasMid?.capacity || 300) : (this._cardAtlasHigh?.capacity || 160));
+        if (visibleItems.length <= cap) {
+          this.dirty = true;
+        }
       }
     }
 
@@ -1962,83 +2211,76 @@ export class TreeCanvas {
     this.callbacks.onRender?.();
   }
 
-  _drawHorizChildEdge(ctx, e, T, lineWidth, hasLineageHighlight, activeId, ancSet, descSet) {
-    const parentInAnc = e.parentIds.some(pid => ancSet.has(pid));
-    const parentIsActiveOrDesc = e.parentIds.some(pid => pid === activeId || descSet.has(pid));
-    const anyChildAnc = e.children.some(c => c.childId === activeId || ancSet.has(c.childId));
-    const anyChildDesc = e.children.some(c => descSet.has(c.childId));
-
-    let stroke = T.edge;
-    let widthMul = 1;
-    if (hasLineageHighlight) {
-      if (parentInAnc && anyChildAnc) {
-        stroke = T.edgeHighlightAnc;
-        widthMul = 1.65;
-      } else if (parentIsActiveOrDesc && anyChildDesc) {
-        stroke = T.edgeHighlightDesc;
-        widthMul = 1.65;
-      } else {
-        stroke = T.edgeDim;
-      }
-    }
-
-    ctx.strokeStyle = stroke;
-    ctx.lineWidth = lineWidth * widthMul;
+  _drawBatchedHorizEdges(ctx, edges, strokeStyle, lw) {
+    ctx.strokeStyle = strokeStyle;
+    ctx.lineWidth = lw;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    const busX = e.busX ?? ((e.gutterMinX + e.gutterMaxX) / 2);
-
-    if (e.children.length === 1) {
-      const c = e.children[0];
-      const nonBio = c.relationship && c.relationship !== 'biological';
-      if (nonBio) ctx.setLineDash([6, 4]);
-      ctx.beginPath();
-      if (Math.abs(e.trunkY - c.y) < 1) {
-        ctx.moveTo(e.trunkX, e.trunkY);
-        ctx.lineTo(c.x, c.y);
-      } else {
-        traceRoundedPolyline(ctx, [
-          [e.trunkX, e.trunkY],
-          [busX, e.trunkY],
-          [busX, c.y],
-          [c.x, c.y],
-        ], 9);
-      }
-      ctx.stroke();
-      if (nonBio) ctx.setLineDash([]);
-      return;
-    }
+    const dashedSingle = [];
+    const dashedDrops = [];
 
     ctx.beginPath();
-    ctx.moveTo(e.trunkX, e.trunkY);
-    ctx.lineTo(busX, e.trunkY);
+    for (const e of edges) {
+      const busX = e.busX ?? ((e.gutterMinX + e.gutterMaxX) / 2);
+      if (e.children.length === 1) {
+        const c = e.children[0];
+        if (c.relationship && c.relationship !== 'biological') {
+          dashedSingle.push({ e, c, busX });
+        } else if (Math.abs(e.trunkY - c.y) < 1) {
+          ctx.moveTo(e.trunkX, e.trunkY);
+          ctx.lineTo(c.x, c.y);
+        } else {
+          traceRoundedPolyline(ctx, [
+            [e.trunkX, e.trunkY],
+            [busX, e.trunkY],
+            [busX, c.y],
+            [c.x, c.y],
+          ], 9);
+        }
+        continue;
+      }
 
-    if (e.spanMaxY > e.spanMinY) {
-      ctx.moveTo(busX, e.spanMinY);
-      ctx.lineTo(busX, e.spanMaxY);
-    }
-
-    const nonBio = [];
-    for (const c of e.children) {
-      if (c.relationship && c.relationship !== 'biological') {
-        nonBio.push(c);
-      } else {
-        ctx.moveTo(busX, c.y);
-        ctx.lineTo(c.x, c.y);
+      ctx.moveTo(e.trunkX, e.trunkY);
+      ctx.lineTo(busX, e.trunkY);
+      if (e.spanMaxY > e.spanMinY) {
+        ctx.moveTo(busX, e.spanMinY);
+        ctx.lineTo(busX, e.spanMaxY);
+      }
+      for (const c of e.children) {
+        if (c.relationship && c.relationship !== 'biological') {
+          dashedDrops.push({ busX, x: c.x, y: c.y });
+        } else {
+          ctx.moveTo(busX, c.y);
+          ctx.lineTo(c.x, c.y);
+        }
       }
     }
     ctx.stroke();
 
-    if (nonBio.length) {
+    if (dashedSingle.length || dashedDrops.length) {
+      ctx.save();
       ctx.setLineDash([6, 4]);
       ctx.beginPath();
-      for (const c of nonBio) {
-        ctx.moveTo(busX, c.y);
-        ctx.lineTo(c.x, c.y);
+      for (const { e, c, busX } of dashedSingle) {
+        if (Math.abs(e.trunkY - c.y) < 1) {
+          ctx.moveTo(e.trunkX, e.trunkY);
+          ctx.lineTo(c.x, c.y);
+        } else {
+          traceRoundedPolyline(ctx, [
+            [e.trunkX, e.trunkY],
+            [busX, e.trunkY],
+            [busX, c.y],
+            [c.x, c.y],
+          ], 9);
+        }
+      }
+      for (const d of dashedDrops) {
+        ctx.moveTo(d.busX, d.y);
+        ctx.lineTo(d.x, d.y);
       }
       ctx.stroke();
-      ctx.setLineDash([]);
+      ctx.restore();
     }
   }
 
@@ -2739,29 +2981,149 @@ export class TreeCanvas {
     ctx.restore();
   }
 
-  _getLod2CardSprite(n, p, T, bgColor, borderColor, borderW, isFocus) {
-    const hasPortrait = !!(p.thumb_url && this.imageCache.get(p.thumb_url));
+  _drawLod0Sprite(ctx, x, y, n, p, T, isSelected, isFocus, hasFocusBadge, isActiveLca, isActiveShort, isActiveBlood, sprites) {
+    const atlas = sprites.lod0;
+    const sexKey = p.sex === 'M' ? 'M' : (p.sex === 'F' ? 'F' : 'U');
+    let k;
+    if (hasFocusBadge) k = `cmp_${n.focusIndex % T.connect.focusPalette.length}`;
+    else if (isActiveLca) k = n.isSharedAllLca ? 'lca_all' : 'lca';
+    else if (isSelected) k = `sel_${sexKey}`;
+    else if (isActiveShort) k = 'path_short';
+    else if (isActiveBlood) k = 'path_blood';
+    else if (isFocus) k = `focus_${sexKey}`;
+    else k = sexKey;
+    const slot = atlas.map[k] || atlas.map.U;
+    ctx.drawImage(atlas.canvas, slot.sx, slot.sy, atlas.sw, atlas.sh, x - atlas.pad, y - atlas.pad, atlas.w, atlas.h);
+  }
+
+  _canRasterize(rasterBudget, isPriority) {
+    if (!rasterBudget || isPriority) return true;
+    if (rasterBudget.count < rasterBudget.minCount) return true;
+    if (rasterBudget.count < rasterBudget.maxCount && (performance.now() - rasterBudget.t0) < rasterBudget.maxMs) {
+      return true;
+    }
+    rasterBudget.needsMore = true;
+    return false;
+  }
+
+  _getLod1CardSprite(p, T, bgColor, borderColor, borderW, rasterBudget, isPriority) {
     const dpr = this.dpr;
     const pad = 4;
     const cw = CARD_W + pad * 2;
     const ch = CARD_H + pad * 2;
-    const slotW = Math.ceil(cw * dpr);
-    const slotH = Math.ceil(ch * dpr);
+    const sc = dpr <= 1 ? 0.65 : 0.80;
+    const slotW = Math.ceil(cw * sc);
+    const slotH = Math.ceil(ch * sc);
 
-    if (!this._cardAtlas || this._cardAtlasDpr !== dpr) {
-      // 2 pages x (4 cols x 12 rows) = 96 crisp HiDPI card slots in ONLY 2 GPU textures!
-      this._cardAtlas = new SpriteAtlas(slotW, slotH, 4, 12, 2);
-      this._cardAtlasDpr = dpr;
+    if (!this._lod1Atlas || this._lod1AtlasDpr !== dpr) {
+      // Compact ~540x544 (1.1 MB) lazy pages: 14x faster dirty-page sync than 2048x2048, up to 864 slots!
+      const cols = Math.max(1, Math.floor(560 / slotW));
+      const rows = Math.max(1, Math.floor(560 / slotH));
+      const maxPages = Math.ceil(864 / (cols * rows));
+      this._lod1Atlas = new SpriteAtlas(slotW, slotH, cols, rows, maxPages);
+      this._lod1AtlasDpr = dpr;
     }
 
-    const key = `${p.id}|${this.themeName}|${bgColor}|${borderColor}|${borderW}|${isFocus ? 1 : 0}|${n.isDuplicate ? 1 : 0}|${hasPortrait ? 1 : 0}`;
-    let entry = this._cardAtlas.get(key);
+    const key = `${p.id}|${this.themeName}|${bgColor}|${borderColor}|${borderW}`;
+    let entry = this._lod1Atlas.get(key);
     if (entry) return entry;
 
-    entry = this._cardAtlas.allocate(key);
+    if (!this._canRasterize(rasterBudget, isPriority)) return null;
+    if (rasterBudget) rasterBudget.count++;
+
+    entry = this._lod1Atlas.allocate(key);
     const cctx = entry.ctx;
     cctx.save();
-    cctx.setTransform(dpr, 0, 0, dpr, entry.sx + pad * dpr, entry.sy + pad * dpr);
+    cctx.setTransform(sc, 0, 0, sc, entry.sx + pad * sc, entry.sy + pad * sc);
+
+    const accent = p.sex === 'M' ? T.male : (p.sex === 'F' ? T.female : T.other);
+    roundRectPath(cctx, 0, 0, CARD_W, CARD_H, 10);
+    cctx.fillStyle = bgColor;
+    cctx.fill();
+    cctx.strokeStyle = borderColor;
+    cctx.lineWidth = borderW;
+    cctx.stroke();
+    fillLeftAccentBar(cctx, 0, 0, CARD_H, accent);
+
+    const ps = this._getPersonStrings(p);
+    const nameFont = `600 14px ${FONT_STACK}`;
+    cctx.fillStyle = T.textPrimary;
+    cctx.font = nameFont;
+    cctx.textAlign = 'left';
+    cctx.textBaseline = 'middle';
+    cctx.fillText(this.textCache.truncate(cctx, nameFont, p.display_name, CARD_W - 22), 13, CARD_H * 0.36);
+
+    if (ps.life) {
+      const lifeFont = `500 12px ${FONT_STACK}`;
+      cctx.fillStyle = T.textSecondary;
+      cctx.font = lifeFont;
+      cctx.fillText(this.textCache.truncate(cctx, lifeFont, ps.life, CARD_W - 22), 13, CARD_H * 0.68);
+    }
+
+    cctx.restore();
+    entry.pad = pad;
+    entry.w = cw;
+    entry.h = ch;
+    return entry;
+  }
+
+  _getLod2CardSprite(n, p, T, bgColor, borderColor, borderW, isFocus, bakeShadow, sprites, rasterBudget, isPriority) {
+    const hasPortrait = !!(p.thumb_url && this.imageCache.get(p.thumb_url));
+    const dpr = this.dpr;
+    const padX = 12;
+    const padTop = 10;
+    const padBot = 14;
+    const cw = CARD_W + padX * 2;
+    const ch = CARD_H + padTop + padBot;
+
+    // On HiDPI (DPR 2): two-tier atlas gives 476 slots at mid-zoom (0.45-0.78) + 160 native 2x slots at close zoom (0.78-1.25)!
+    // On DPR 1: single 1.0x atlas with 480 slots across 0.45-1.25. All pages strictly <= 2048x2048!
+    const useMid = dpr > 1 && this.cam.scale < 0.78;
+    const sc = useMid ? 1.15 : dpr;
+    const slotW = Math.ceil(cw * sc);
+    const slotH = Math.ceil(ch * sc);
+
+    let atlas;
+    if (useMid) {
+      if (!this._cardAtlasMid || this._cardAtlasMidDpr !== dpr) {
+        // Compact ~552x575 (1.2 MB) lazy pages: 10 slots/page x up to 48 pages = 480 slots, tiny sync cost!
+        const cols = Math.max(1, Math.floor(580 / slotW));
+        const rows = Math.max(1, Math.floor(580 / slotH));
+        this._cardAtlasMid = new SpriteAtlas(slotW, slotH, cols, rows, Math.ceil(480 / (cols * rows)));
+        this._cardAtlasMidDpr = dpr;
+      }
+      atlas = this._cardAtlasMid;
+    } else {
+      if (!this._cardAtlasHigh || this._cardAtlasHighDpr !== dpr) {
+        // Compact lazy pages: DPR 1 -> 480x500 (10/page, 480 cap); DPR 2 -> 960x600 (6/page, 180 cap)
+        const target = dpr <= 1 ? 520 : 980;
+        const targetH = dpr <= 1 ? 520 : 620;
+        const cols = Math.max(1, Math.floor(target / slotW));
+        const rows = Math.max(1, Math.floor(targetH / slotH));
+        const cap = dpr <= 1 ? 480 : 180;
+        this._cardAtlasHigh = new SpriteAtlas(slotW, slotH, cols, rows, Math.ceil(cap / (cols * rows)));
+        this._cardAtlasHighDpr = dpr;
+      }
+      atlas = this._cardAtlasHigh;
+    }
+
+    const key = `${p.id}|${this.themeName}|${bgColor}|${borderColor}|${borderW}|${isFocus ? 1 : 0}|${n.isDuplicate ? 1 : 0}|${hasPortrait ? 1 : 0}|${bakeShadow ? 1 : 0}`;
+    let entry = atlas.get(key);
+    if (entry) return entry;
+
+    if (!this._canRasterize(rasterBudget, isPriority)) return null;
+    if (rasterBudget) rasterBudget.count++;
+
+    entry = atlas.allocate(key);
+    const cctx = entry.ctx;
+    cctx.save();
+    cctx.setTransform(sc, 0, 0, sc, entry.sx + padX * sc, entry.sy + padTop * sc);
+
+    // Bake normal drop shadow directly into sprite (ZERO Gaussian blur — 1 blit of pre-rendered shadow!)
+    if (bakeShadow && sprites?.cardNormal) {
+      const sh = sprites.cardNormal;
+      cctx.drawImage(sh.canvas, -sh.padX, -sh.padTop, sh.w, sh.h);
+    }
 
     const accent = p.sex === 'M' ? T.male : (p.sex === 'F' ? T.female : T.other);
 
@@ -2872,47 +3234,37 @@ export class TreeCanvas {
     }
 
     cctx.restore();
-    entry.pad = pad;
+    entry.padX = padX;
+    entry.padTop = padTop;
     entry.w = cw;
     entry.h = ch;
     return entry;
   }
 
-  _drawNode(ctx, n, p, T, lod, hasLineageHighlight, isMergedMode, sprites) {
+  _drawPreparedNode(ctx, it, T, lod, useLod2Sprite, sprites) {
+    const {
+      n, p, isSelected, isFocus, isQuickAdd,
+      hasFocusBadge, focusColor, isActiveShort, isActiveBlood, isActiveLca,
+      isElevated, bgColor, borderColor, borderW, sprite,
+    } = it;
     const x = n.x - CARD_W / 2;
     const y = n.y - CARD_H / 2;
-    const isSelected = p.id === this.selectedId;
-    const isFocus = p.id === this.focusId;
-    const isQuickAdd = this.quickAddNodeKey === n.key;
-    const isHovered = this.hoveredNode?.key === n.key;
-    const isAnc = hasLineageHighlight && this.lineage.ancestors.has(p.id);
-    const isDesc = hasLineageHighlight && this.lineage.descendants.has(p.id);
-    const showShortest = this.connectLayer === 'both' || this.connectLayer === 'shortest';
-    const showBlood = this.connectLayer === 'both' || this.connectLayer === 'blood';
-    const hasFocusBadge = isMergedMode && typeof n.focusIndex === 'number' && n.focusIndex >= 0;
-    const focusColor = hasFocusBadge ? T.connect.focusPalette[n.focusIndex % T.connect.focusPalette.length] : null;
-    const isActiveShort = isMergedMode && showShortest && !!n.onShortestPath;
-    const isActiveBlood = isMergedMode && showBlood && !!n.onBloodPath;
-    const isActiveLca = isMergedMode && showBlood && !!n.isLca;
-    const isKeyMergedNode = hasFocusBadge || isActiveShort || isActiveBlood || isActiveLca;
 
-    let isDimmed = false;
-    let dimAlpha = 0.42;
-    if (isMergedMode) {
-      if (!isQuickAdd && !isSelected && !isHovered && !isKeyMergedNode) {
-        isDimmed = true;
-        dimAlpha = hasLineageHighlight && (isAnc || isDesc || this.lineage.immediate.has(p.id)) ? 0.88 : 0.72;
+    // LOD 1: Compact mid-zoom card via pre-warmed SpriteAtlas (1 drawImage, ZERO path/text per frame!)
+    if (lod === 1) {
+      if (sprite) {
+        ctx.drawImage(sprite.canvas, sprite.sx, sprite.sy, sprite.sw, sprite.sh, x - sprite.pad, y - sprite.pad, sprite.w, sprite.h);
+      } else {
+        this._drawLod0Sprite(ctx, x, y, n, p, T, isSelected, isFocus, hasFocusBadge, isActiveLca, isActiveShort, isActiveBlood, sprites);
       }
-    } else {
-      isDimmed = !isQuickAdd && hasLineageHighlight && !isSelected && !isAnc && !isDesc && !this.lineage.immediate.has(p.id);
+      if (hasFocusBadge || isActiveLca) {
+        this._drawMergedCardBadges(ctx, n, x, y, focusColor, isActiveLca, T, true);
+      }
+      return;
     }
 
-    const accent = p.sex === 'M' ? T.male : (p.sex === 'F' ? T.female : T.other);
-
-    if (isDimmed) ctx.globalAlpha = dimAlpha;
-
     // Subtle outer halo ring for Focused people and Shared Ancestor (LCA) cards in merged mode
-    if (lod === 2 && (hasFocusBadge || isActiveLca)) {
+    if (hasFocusBadge || isActiveLca) {
       const prevAlpha = ctx.globalAlpha;
       roundRectPath(ctx, x - 3.5, y - 3.5, CARD_W + 7, CARD_H + 7, 13);
       ctx.strokeStyle = hasFocusBadge ? focusColor : (n.isSharedAllLca ? T.connect.lcaSharedBorder : T.connect.lcaBorder);
@@ -2922,64 +3274,31 @@ export class TreeCanvas {
       ctx.globalAlpha = prevAlpha;
     }
 
-    // Pre-rendered cached card shadow sprite in LOD 2 (ZERO per-card shadowBlur!)
-    if (lod === 2 && sprites) {
-      const sh = (isHovered || isSelected || hasFocusBadge || isActiveLca) ? sprites.cardElevated : sprites.cardNormal;
-      ctx.drawImage(sh.canvas, x - sh.pad, y - sh.pad, sh.w, sh.h);
-    }
-
-    const bgColor = isSelected ? T.cardBgSelected : (isHovered ? T.cardBgHover : T.cardBg);
-    let borderColor = T.cardBorder;
-    let borderW = 1.25;
-    if (isQuickAdd) { borderColor = T.cardBorderFocus; borderW = 2.8; }
-    else if (hasFocusBadge) { borderColor = focusColor; borderW = isSelected ? 3.0 : 2.6; }
-    else if (isActiveLca) { borderColor = n.isSharedAllLca ? T.connect.lcaSharedBorder : T.connect.lcaBorder; borderW = isSelected ? 2.8 : 2.4; }
-    else if (isSelected) { borderColor = T.cardBorderSelected; borderW = 2.4; }
-    else if (isActiveShort && isActiveBlood) { borderColor = T.connect.shortest; borderW = 2.0; }
-    else if (isActiveShort) { borderColor = T.connect.shortest; borderW = 1.9; }
-    else if (isActiveBlood) { borderColor = T.connect.blood; borderW = 1.8; }
-    else if (isFocus) { borderColor = T.cardBorderFocus; borderW = 2.2; }
-    else if (isHovered) { borderColor = T.cardBorderHover; borderW = 1.8; }
-    else if (hasLineageHighlight && isAnc) { borderColor = T.edgeHighlightAnc; borderW = 1.6; }
-    else if (hasLineageHighlight && isDesc) { borderColor = T.edgeHighlightDesc; borderW = 1.6; }
-
-    // LOD 1: Compact mid-zoom card
-    if (lod === 1) {
-      roundRectPath(ctx, x, y, CARD_W, CARD_H, 10);
-      ctx.fillStyle = bgColor;
-      ctx.fill();
-      ctx.strokeStyle = borderColor;
-      ctx.lineWidth = borderW;
-      ctx.stroke();
-      fillLeftAccentBar(ctx, x, y, CARD_H, accent);
-
-      const ps = this._getPersonStrings(p);
-      const nameFont = `600 14px ${FONT_STACK}`;
-      ctx.fillStyle = T.textPrimary;
-      ctx.font = nameFont;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(this.textCache.truncate(ctx, nameFont, p.display_name, CARD_W - 22), x + 13, y + CARD_H * 0.36);
-
-      if (ps.life) {
-        const lifeFont = `500 12px ${FONT_STACK}`;
-        ctx.fillStyle = T.textSecondary;
-        ctx.font = lifeFont;
-        ctx.fillText(this.textCache.truncate(ctx, lifeFont, ps.life, CARD_W - 22), x + 13, y + CARD_H * 0.68);
+    // LOD 2: Fast cached card sprite with baked normal drop shadow (1 drawImage instead of 2!)
+    if (useLod2Sprite && !isQuickAdd) {
+      if (sprite) {
+        if (isElevated && sprites) {
+          const sh = sprites.cardElevated;
+          ctx.drawImage(sh.canvas, x - sh.padX, y - sh.padTop, sh.w, sh.h);
+        }
+        ctx.drawImage(sprite.canvas, sprite.sx, sprite.sy, sprite.sw, sprite.sh, x - sprite.padX, y - sprite.padTop, sprite.w, sprite.h);
+      } else {
+        // Smooth progressive placeholder: reuse cached LOD 1 sprite if available, else styled LOD 0 mini-card!
+        const lod1Key = `${p.id}|${this.themeName}|${bgColor}|${borderColor}|${borderW}`;
+        const fallbackLod1 = this._lod1Atlas?.peek(lod1Key);
+        if (fallbackLod1) {
+          ctx.drawImage(fallbackLod1.canvas, fallbackLod1.sx, fallbackLod1.sy, fallbackLod1.sw, fallbackLod1.sh, x - fallbackLod1.pad, y - fallbackLod1.pad, fallbackLod1.w, fallbackLod1.h);
+        } else {
+          this._drawLod0Sprite(ctx, x, y, n, p, T, isSelected, isFocus, hasFocusBadge, isActiveLca, isActiveShort, isActiveBlood, sprites);
+        }
       }
-      if (hasFocusBadge || isActiveLca) {
-        this._drawMergedCardBadges(ctx, n, x, y, focusColor, isActiveLca, T, true);
-      }
-      if (isDimmed) ctx.globalAlpha = 1;
-      return;
-    }
-
-    // LOD 2: Fast cached card sprite (1 drawImage, ZERO roundRect/font-switch/fillText during pan & zoom!)
-    if (this.cam.scale <= 1.25 && !isQuickAdd) {
-      const cardSp = this._getLod2CardSprite(n, p, T, bgColor, borderColor, borderW, isFocus);
-      ctx.drawImage(cardSp.canvas, cardSp.sx, cardSp.sy, cardSp.sw, cardSp.sh, x - cardSp.pad, y - cardSp.pad, cardSp.w, cardSp.h);
     } else {
       // Ultra-zoomed-in (>125%) crisp live vector card
+      const accent = p.sex === 'M' ? T.male : (p.sex === 'F' ? T.female : T.other);
+      if (sprites) {
+        const sh = isElevated ? sprites.cardElevated : sprites.cardNormal;
+        ctx.drawImage(sh.canvas, x - sh.padX, y - sh.padTop, sh.w, sh.h);
+      }
       roundRectPath(ctx, x, y, CARD_W, CARD_H, 10);
       ctx.fillStyle = bgColor;
       ctx.fill();
@@ -3114,8 +3433,6 @@ export class TreeCanvas {
       const isPlusHov = this.hoveredPlus?.key === n.key;
       this._drawPlusButton(ctx, pp.x, pp.y, isPlusHov, isQuickAdd, T, sprites);
     }
-
-    if (isDimmed) ctx.globalAlpha = 1;
   }
 
   _drawMergedCardBadges(ctx, n, x, y, focusColor, isActiveLca, T, compact) {
@@ -3200,20 +3517,35 @@ export class TreeCanvas {
   }
 
   _drawExpandPill(ctx, cx, cy, label, isHover, T) {
-    const font = `600 9.5px ${FONT_STACK}`;
-    const w = Math.max(32, this.textCache.measureWidth(ctx, font, label) + 12);
-    const h = 18;
-    roundRectPath(ctx, cx - w / 2, cy - h / 2, w, h, 9);
-    ctx.fillStyle = isHover ? T.expandHoverBg : T.expandBg;
-    ctx.fill();
-    ctx.strokeStyle = isHover ? T.expandHoverBg : T.expandBorder;
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-    ctx.fillStyle = isHover ? T.expandHoverText : T.textSecondary;
-    ctx.font = font;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, cx, cy + 0.5);
+    const key = `${this.themeName}|${this.dpr}|${isHover ? 1 : 0}|${label}`;
+    let sp = this._expandPillCache.get(key);
+    if (!sp) {
+      if (this._expandPillCache.size >= 64) this._expandPillCache.clear();
+      const dpr = this.dpr;
+      const font = `600 9.5px ${FONT_STACK}`;
+      const w = Math.max(32, Math.ceil(this.textCache.measureWidth(ctx, font, label) + 12));
+      const h = 18;
+      const pad = 2;
+      const cw = w + pad * 2;
+      const ch = h + pad * 2;
+      const canvas = createOffscreenCanvas(cw * dpr, ch * dpr);
+      const sctx = canvas.getContext('2d');
+      sctx.scale(dpr, dpr);
+      roundRectPath(sctx, pad, pad, w, h, 9);
+      sctx.fillStyle = isHover ? T.expandHoverBg : T.expandBg;
+      sctx.fill();
+      sctx.strokeStyle = isHover ? T.expandHoverBg : T.expandBorder;
+      sctx.lineWidth = 1.2;
+      sctx.stroke();
+      sctx.fillStyle = isHover ? T.expandHoverText : T.textSecondary;
+      sctx.font = font;
+      sctx.textAlign = 'center';
+      sctx.textBaseline = 'middle';
+      sctx.fillText(label, pad + w / 2, pad + h / 2 + 0.5);
+      sp = { canvas, w: cw, h: ch };
+      this._expandPillCache.set(key, sp);
+    }
+    ctx.drawImage(sp.canvas, cx - sp.w / 2, cy - sp.h / 2, sp.w, sp.h);
   }
 
   // Pre-render the static minimap once per layout/theme/selection/resize change!

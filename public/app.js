@@ -32,6 +32,9 @@ const state = {
   selectedId: null,
   inspectorTab: 'overview', // overview | media | evidence
   selectedDetail: null,
+  inspectorPushedHistory: false,
+  suppressNextPopState: false,
+  suppressNextHashChange: false,
   quickAdd: null, // { personId, nodeKey }
   history: [],
   historyIdx: -1,
@@ -105,6 +108,7 @@ const btnCenter = document.getElementById('btn-center');
 const btnMinimap = document.getElementById('btn-minimap');
 
 const inspector = document.getElementById('inspector');
+const inspectorBackdrop = document.getElementById('inspector-backdrop');
 const inspIdBadge = document.getElementById('insp-id-badge');
 const btnConnect = document.getElementById('btn-connect');
 const compareBar = document.getElementById('compare-bar');
@@ -392,21 +396,24 @@ function readHash() {
   if (depth > 0) state.depth = depth;
 }
 
-function writeHash() {
+function buildHashString() {
   const h = new URLSearchParams();
   if (state.compareActive && state.compareIds.length >= 2) {
     h.set('compare', state.compareIds.join(','));
     if (state.compareLayer !== 'both') h.set('layer', state.compareLayer);
     if (state.compareScope !== 'merged') h.set('scope', state.compareScope);
     if (state.selectedId) h.set('person', String(state.selectedId));
-    history.replaceState(null, '', '#' + h.toString());
-    return;
+    return '#' + h.toString();
   }
   if (state.mode) h.set('mode', state.mode);
   if (state.focusId) h.set('focus', String(state.focusId));
   if (state.selectedId) h.set('person', String(state.selectedId));
   if (state.depth !== 8) h.set('depth', String(state.depth));
-  history.replaceState(null, '', '#' + h.toString());
+  return '#' + h.toString();
+}
+
+function writeHash() {
+  history.replaceState(history.state, '', buildHashString());
 }
 
 // ---------- Geni-style Quick-Add Relative Overlay ----------
@@ -750,13 +757,26 @@ function setFocus(personId, { pushHistory = true, select = true, fit = false } =
     state.historyIdx = state.history.length - 1;
     updateHistoryButtons();
   }
+  const wasClosed = inspector.classList.contains('hidden');
+  if (select && wasClosed && window.innerWidth <= 768 && !state.inspectorPushedHistory) {
+    // Write base focus hash first, then push a lightweight inspector entry for Android Back
+    state.selectedId = null;
+    rebuildLayout({ recenter: !fit, fit });
+    state.selectedId = personId;
+    treeCanvas.setSelection(personId, computeLineage(state.graph, personId));
+    state.inspectorPushedHistory = true;
+    history.pushState({ maInspector: true, personId }, '', buildHashString());
+    loadPersonDetail(personId);
+    return;
+  }
   if (select) state.selectedId = personId;
   rebuildLayout({ recenter: !fit, fit });
   if (select) loadPersonDetail(personId);
 }
 
-function selectPerson(personId, { pan = true } = {}) {
+function selectPerson(personId, { pan = true, pushMobileHistory = true } = {}) {
   if (!state.graph?.personById.has(personId)) return;
+  const wasClosed = inspector.classList.contains('hidden');
   state.selectedId = personId;
   const lineage = computeLineage(state.graph, personId);
   treeCanvas.setSelection(personId, lineage);
@@ -769,18 +789,41 @@ function selectPerson(personId, { pan = true } = {}) {
       return;
     }
   }
-  writeHash();
+
+  // On mobile/small-tablet, push a lightweight history entry when opening from closed
+  // so Android's system Back button closes the inspector and keeps exact camera position!
+  if (pushMobileHistory && wasClosed && window.innerWidth <= 768 && !state.inspectorPushedHistory) {
+    state.inspectorPushedHistory = true;
+    history.pushState({ maInspector: true, personId }, '', buildHashString());
+  } else {
+    writeHash();
+  }
   loadPersonDetail(personId);
 }
 
-function closeInspector() {
+function closeInspector({ fromPopState = false } = {}) {
+  const wasPushed = state.inspectorPushedHistory;
   state.selectedId = null;
   state.selectedDetail = null;
   inspector.classList.add('hidden');
+  if (inspectorBackdrop) inspectorBackdrop.classList.add('hidden');
   document.body.classList.remove('drawer-open');
   treeCanvas.invalidateInsets();
   treeCanvas.setSelection(null, { ancestors: new Set(), descendants: new Set(), immediate: new Set() });
-  writeHash();
+
+  if (!fromPopState && wasPushed) {
+    state.inspectorPushedHistory = false;
+    state.suppressNextPopState = true;
+    state.suppressNextHashChange = true;
+    setTimeout(() => {
+      state.suppressNextPopState = false;
+      state.suppressNextHashChange = false;
+    }, 300);
+    history.back();
+  } else {
+    state.inspectorPushedHistory = false;
+    writeHash();
+  }
 }
 
 // ---------- Person Inspector ----------
@@ -789,6 +832,7 @@ async function loadPersonDetail(personId) {
     setCompareDrawerCollapsed(true);
   }
   inspector.classList.remove('hidden');
+  if (inspectorBackdrop) inspectorBackdrop.classList.remove('hidden');
   document.body.classList.add('drawer-open');
   treeCanvas.invalidateInsets();
   inspIdBadge.textContent = `ID #${personId}`;
@@ -3756,8 +3800,9 @@ inspAddBtn.addEventListener('click', () => {
 inspEditBtn.addEventListener('click', () => {
   if (isAdmin() && state.selectedDetail) openEditPersonModal(state.selectedDetail);
 });
-inspCloseBtn.addEventListener('click', closeInspector);
-if (inspCloseBtnDesktop) inspCloseBtnDesktop.addEventListener('click', closeInspector);
+inspCloseBtn.addEventListener('click', () => closeInspector());
+if (inspCloseBtnDesktop) inspCloseBtnDesktop.addEventListener('click', () => closeInspector());
+if (inspectorBackdrop) inspectorBackdrop.addEventListener('click', () => closeInspector());
 
 // Keyboard shortcuts
 window.addEventListener('keydown', (e) => {
@@ -3803,8 +3848,28 @@ setInterval(async () => {
   } catch { /* ignore transient offline */ }
 }, 5000);
 
+// Android system Back button closes mobile inspector without moving camera or exiting site
+window.addEventListener('popstate', () => {
+  if (state.suppressNextPopState) {
+    state.suppressNextPopState = false;
+    // Keep URL hash synced with current mode/focus if user tapped Focus/Connect before closing
+    writeHash();
+    return;
+  }
+  if (state.inspectorPushedHistory && !inspector.classList.contains('hidden')) {
+    state.inspectorPushedHistory = false;
+    state.suppressNextHashChange = true;
+    setTimeout(() => { state.suppressNextHashChange = false; }, 120);
+    closeInspector({ fromPopState: true });
+  }
+});
+
 // Sync state when URL hash changes directly
 window.addEventListener('hashchange', async () => {
+  if (state.suppressNextHashChange) {
+    state.suppressNextHashChange = false;
+    return;
+  }
   if (!state.graph) return;
   const prevMode = state.mode;
   const prevFocus = state.focusId;
@@ -3824,7 +3889,7 @@ window.addEventListener('hashchange', async () => {
         rebuildLayout({ recenter: false, fit: false });
       }
       if (state.selectedId && state.selectedId !== prevSelected) {
-        selectPerson(state.selectedId, { pan: false });
+        selectPerson(state.selectedId, { pan: false, pushMobileHistory: false });
       }
       return;
     } else {
@@ -3840,9 +3905,9 @@ window.addEventListener('hashchange', async () => {
     rebuildLayout({ recenter: true, fit: state.mode === 'fan' ? true : false });
   }
   if (state.selectedId && state.selectedId !== prevSelected) {
-    selectPerson(state.selectedId, { pan: !focusChanged });
+    selectPerson(state.selectedId, { pan: !focusChanged, pushMobileHistory: false });
   } else if (!state.selectedId && prevSelected) {
-    closeInspector();
+    closeInspector({ fromPopState: true });
   }
 });
 

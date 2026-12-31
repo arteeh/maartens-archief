@@ -239,12 +239,15 @@
       <button id="btn-minimap" class="ctrl-btn active" title="Toggle minimap (M)" data-i18n-title="toolbar.minimap_btn_title">◫</button>
     </div>
 
+    <!-- Mobile backdrop scrim for Person Inspector (hidden on desktop) -->
+    <div id="inspector-backdrop" class="inspector-backdrop hidden" aria-hidden="true"></div>
+
     <!-- Slide-Over Person Inspector Drawer -->
     <aside id="inspector" class="inspector hidden" aria-label="Person details">
       <div class="inspector-top">
         <div class="inspector-top-head">
           <span class="inspector-kicker" id="insp-id-badge">Person</span>
-          <button id="insp-close-btn" class="icon-btn-sm insp-close-mobile" title="Close (Esc)" data-i18n-title="inspector.close_title">✕</button>
+          <button type="button" id="insp-close-btn" class="icon-btn-sm insp-close-mobile" title="Close (Esc)" aria-label="Close" data-i18n-title="inspector.close_title" data-i18n-aria="common.close">✕</button>
         </div>
         <div class="inspector-top-actions">
           <button id="insp-focus-btn" class="btn-sm btn-primary" title="Re-center tree on this person" data-i18n-title="inspector.focus_here_title">🎯 <span data-i18n="toolbar.mode_hourglass">Focus</span></button>
