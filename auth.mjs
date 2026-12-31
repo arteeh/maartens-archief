@@ -363,6 +363,215 @@ export function createRateLimiter({ windowMs, max, maxKeys = 10000 }) {
   };
 }
 
+/**
+ * Shared concurrency pool guarding progressive artificial slowdowns against
+ * socket-exhaustion / Slowloris-style amplification attacks.
+ */
+export function createDelayPool({ globalMaxDelayed = 64, perIpMaxDelayed = 6, maxKeys = 10000 } = {}) {
+  let globalActive = 0;
+  const perIpActive = new Map();
+
+  return {
+    tryAcquire(key) {
+      if (globalActive >= globalMaxDelayed) return null;
+      const ipCount = perIpActive.get(key) || 0;
+      if (ipCount >= perIpMaxDelayed) return null;
+
+      if (!perIpActive.has(key) && perIpActive.size >= maxKeys) {
+        // Should never happen while globalMaxDelayed <= maxKeys, defensive guard
+        return null;
+      }
+
+      globalActive++;
+      perIpActive.set(key, ipCount + 1);
+
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        globalActive = Math.max(0, globalActive - 1);
+        const cur = perIpActive.get(key) || 0;
+        if (cur <= 1) perIpActive.delete(key);
+        else perIpActive.set(key, cur - 1);
+      };
+    },
+    stats() {
+      return { globalActive, perIpKeys: perIpActive.size, globalMaxDelayed, perIpMaxDelayed };
+    },
+  };
+}
+
+/**
+ * Per-visitor progressive artificial slowdown limiter for open public read traffic:
+ * - Requests within `burstAllowance` in `windowMs` execute with 0 ms delay.
+ * - Requests above `burstAllowance` smoothly ramp from `minDelayMs` up to `maxDelayMs`
+ *   and still return 200 OK (welcome to polite scrapers & LLM agents).
+ * - Enforces shared per-IP and global concurrent-delayed caps (`delayPool`) + `hardMax`
+ *   ceiling backstop (fail-fast 429 + Retry-After) + abort-aware timer cleanup on disconnect.
+ */
+export function createProgressiveThrottle({
+  windowMs = 60_000,
+  burstAllowance = 60,
+  rampSpan = 60,
+  minDelayMs = 100,
+  maxDelayMs = 2500,
+  hardMax = 360,
+  maxKeys = 10000,
+  delayPool,
+} = {}) {
+  const buckets = new Map();
+  const winSec = Math.max(1, Math.round(windowMs / 1000));
+  const policyHeader = `${burstAllowance};w=${winSec};comment="progressive-throttle;hard=${hardMax}"`;
+  const pool = delayPool || createDelayPool();
+
+  function pruneAndGetBucket(key, now) {
+    const cutoff = now - windowMs;
+    let arr = buckets.get(key);
+    if (arr) {
+      while (arr.length && arr[0] <= cutoff) arr.shift();
+      if (arr.length) {
+        // Refresh LRU order
+        buckets.delete(key);
+        buckets.set(key, arr);
+        return arr;
+      }
+      buckets.delete(key);
+    }
+
+    if (buckets.size >= maxKeys) {
+      // First drop expired entries; if still full, drop oldest 10%
+      for (const [k, v] of buckets.entries()) {
+        while (v.length && v[0] <= cutoff) v.shift();
+        if (!v.length) buckets.delete(k);
+        if (buckets.size < maxKeys) break;
+      }
+      if (buckets.size >= maxKeys) {
+        const toDrop = Math.max(1, Math.floor(maxKeys * 0.1));
+        let dropped = 0;
+        for (const k of buckets.keys()) {
+          buckets.delete(k);
+          if (++dropped >= toDrop) break;
+        }
+      }
+    }
+
+    arr = [];
+    buckets.set(key, arr);
+    return arr;
+  }
+
+  return {
+    policyHeader,
+    async acquire(key, req, res) {
+      const now = Date.now();
+      const arr = pruneAndGetBucket(key, now);
+
+      // Hard ceiling backstop: immediate 429 with Retry-After, no sleep, no delay slot
+      if (arr.length >= hardMax) {
+        const retryAfterSec = Math.max(1, Math.ceil((arr[0] + windowMs - now) / 1000));
+        return {
+          allowed: false,
+          aborted: false,
+          delayMs: 0,
+          retryAfterSec,
+          policyHeader,
+          reason: 'hard_limit',
+        };
+      }
+
+      arr.push(now);
+      const excess = arr.length - burstAllowance;
+      if (excess <= 0) {
+        return {
+          allowed: true,
+          aborted: false,
+          delayMs: 0,
+          retryAfterSec: 0,
+          policyHeader,
+          reason: 'burst',
+        };
+      }
+
+      // Compute smooth progressive delay: minDelayMs -> maxDelayMs across rampSpan requests
+      const ratio = rampSpan <= 1 ? 1 : Math.min(1, (excess - 1) / (rampSpan - 1));
+      const delayMs = Math.max(
+        minDelayMs,
+        Math.min(maxDelayMs, Math.round(minDelayMs + (maxDelayMs - minDelayMs) * ratio))
+      );
+
+      // Already disconnected before sleeping? Bail immediately without taking a slot
+      if (req.aborted || res.destroyed || res.writableEnded) {
+        return {
+          allowed: false,
+          aborted: true,
+          delayMs: 0,
+          retryAfterSec: 0,
+          policyHeader,
+          reason: 'aborted',
+        };
+      }
+
+      // Fail-fast DoS protection: cap concurrent delayed requests per IP bucket & globally
+      const release = pool.tryAcquire(key);
+      if (!release) {
+        return {
+          allowed: false,
+          aborted: false,
+          delayMs: 0,
+          retryAfterSec: Math.max(1, Math.ceil(delayMs / 1000)),
+          policyHeader,
+          reason: 'concurrency_cap',
+        };
+      }
+
+      // Abort-aware sleep: cancel timer and release concurrency slot immediately on disconnect
+      const aborted = await new Promise((resolve) => {
+        let settled = false;
+        const done = (wasAborted) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          req.off('aborted', onAbort);
+          res.off('close', onResClose);
+          release();
+          resolve(wasAborted);
+        };
+        const onAbort = () => done(true);
+        const onResClose = () => {
+          if (!res.writableEnded) done(true);
+        };
+        const timer = setTimeout(() => done(false), delayMs);
+        req.on('aborted', onAbort);
+        res.on('close', onResClose);
+      });
+
+      if (aborted || req.aborted || res.destroyed || res.writableEnded) {
+        return {
+          allowed: false,
+          aborted: true,
+          delayMs,
+          retryAfterSec: 0,
+          policyHeader,
+          reason: 'aborted',
+        };
+      }
+
+      return {
+        allowed: true,
+        aborted: false,
+        delayMs,
+        retryAfterSec: 0,
+        policyHeader,
+        reason: 'throttled',
+      };
+    },
+    reset(key) {
+      if (key === undefined) buckets.clear();
+      else buckets.delete(key);
+    },
+  };
+}
+
 function sanitizeUser(u) {
   if (!u) return null;
   return {

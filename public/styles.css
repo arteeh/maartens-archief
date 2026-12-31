@@ -1,6 +1,6 @@
 :root {
   --bg: #f4f1ea;
-  --surface: rgba(255, 253, 249, 0.92);
+  --surface: rgba(255, 253, 249, 0.96);
   --surface-solid: #fffdf9;
   --surface-2: #f4f0e8;
   --border: #ddd5c7;
@@ -27,7 +27,7 @@
 
 [data-theme="dark"] {
   --bg: #14171c;
-  --surface: rgba(27, 32, 40, 0.92);
+  --surface: rgba(27, 32, 40, 0.96);
   --surface-solid: #1b2028;
   --surface-2: #232a35;
   --border: #313948;
@@ -99,11 +99,10 @@ body.drawer-open #minimap-canvas {
   gap: 10px;
   padding: 7px 10px;
   background: var(--surface);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border);
   border-radius: 14px;
   box-shadow: var(--shadow-sm);
+  contain: layout style;
   z-index: 55;
   flex-wrap: wrap;
 }
@@ -321,9 +320,9 @@ body.drawer-open #minimap-canvas {
   gap: 7px;
   padding: 5px 12px;
   background: var(--surface);
-  backdrop-filter: blur(10px);
   border: 1px solid var(--border);
   border-radius: 999px;
+  contain: layout style;
   font-size: 12px;
   box-shadow: var(--shadow-sm);
   z-index: 20;
@@ -341,9 +340,9 @@ body.drawer-open #minimap-canvas {
   gap: 3px;
   padding: 4px;
   background: var(--surface);
-  backdrop-filter: blur(12px);
   border: 1px solid var(--border);
   border-radius: 11px;
+  contain: layout style;
   box-shadow: var(--shadow-sm);
   z-index: 20;
 }
@@ -3835,10 +3834,9 @@ body.drawer-open #minimap-canvas {
   padding: 7px 11px;
   border-radius: 14px;
   background: var(--surface);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border);
   box-shadow: var(--shadow);
+  contain: layout style;
 }
 .compare-bar.hidden {
   display: none;
@@ -4158,10 +4156,9 @@ body.drawer-open #minimap-canvas {
   flex-direction: column;
   border-radius: 14px;
   background: var(--surface);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border);
   box-shadow: var(--shadow);
+  contain: layout style;
   overflow: hidden;
   transition: transform 0.2s ease, opacity 0.18s ease;
 }

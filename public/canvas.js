@@ -15,6 +15,8 @@ const THEMES = {
     cardBorderSelected: '#c87d2c',
     cardBorderFocus: '#2f6f6d',
     cardShadow: 'rgba(35, 28, 18, 0.08)',
+    fanHaloOuter: 'rgba(35, 28, 18, 0.028)',
+    fanHaloInner: 'rgba(35, 28, 18, 0.05)',
     textPrimary: '#1f2328',
     textSecondary: '#5c636a',
     textMuted: '#888e96',
@@ -64,10 +66,10 @@ const THEMES = {
       gen1: ['#e5eef6', '#f6e9ed'],
       gen1Stroke: ['#bed1e2', '#dfc1c9'],
       quadrants: [
-        { even: '#e1ebf4', odd: '#ebf2f8', stroke: '#c1d3e3', accent: '#4a7ba7' }, // Paternal-Paternal (slate-blue)
-        { even: '#dfefeb', odd: '#eaf5f2', stroke: '#bbd6cf', accent: '#2f6f6d' }, // Paternal-Maternal (sage-teal)
-        { even: '#f5ebd6', odd: '#faf3e4', stroke: '#deceb0', accent: '#b87a28' }, // Maternal-Paternal (warm-ochre)
-        { even: '#f5e4e8', odd: '#faeef1', stroke: '#dec0c8', accent: '#b96578' }, // Maternal-Maternal (soft-rose)
+        { even: '#e1ebf4', odd: '#ebf2f8', stroke: '#c1d3e3', accent: '#4a7ba7' },
+        { even: '#dfefeb', odd: '#eaf5f2', stroke: '#bbd6cf', accent: '#2f6f6d' },
+        { even: '#f5ebd6', odd: '#faf3e4', stroke: '#deceb0', accent: '#b87a28' },
+        { even: '#f5e4e8', odd: '#faeef1', stroke: '#dec0c8', accent: '#b96578' },
       ],
     },
     connect: {
@@ -98,6 +100,8 @@ const THEMES = {
     cardBorderSelected: '#e59a45',
     cardBorderFocus: '#43a89f',
     cardShadow: 'rgba(0, 0, 0, 0.35)',
+    fanHaloOuter: 'rgba(0, 0, 0, 0.14)',
+    fanHaloInner: 'rgba(0, 0, 0, 0.24)',
     textPrimary: '#eef1f5',
     textSecondary: '#a3aebd',
     textMuted: '#6f7b8c',
@@ -120,41 +124,41 @@ const THEMES = {
     expandBorder: '#434d5f',
     expandHoverBg: '#43a89f',
     expandHoverText: '#0f1419',
-    pillYearBg: '#1a1f26',
-    pillYearBorder: '#3a4354',
-    minimapBg: 'rgba(24, 28, 36, 0.90)',
-    minimapBorder: '#313845',
+    pillYearBg: '#1d222a',
+    pillYearBorder: '#3c4556',
+    minimapBg: 'rgba(22, 26, 33, 0.90)',
+    minimapBorder: '#323a48',
     minimapViewport: 'rgba(67, 168, 159, 0.20)',
     minimapViewportStroke: '#43a89f',
     sectionPills: {
-      paternal: { bg: '#1b2a3a', border: '#2e4964', text: '#87b8e6' },
-      maternal: { bg: '#332028', border: '#543543', text: '#e396a8' },
-      desc:     { bg: '#182e2d', border: '#2b5250', text: '#68ccc3' },
-      anc:      { bg: '#312718', border: '#544328', text: '#e8b05c' },
-      neutral:  { bg: '#232833', border: '#384050', text: '#b4bfd0' },
+      paternal: { bg: '#1a2a3b', border: '#324d69', text: '#8fc0ea' },
+      maternal: { bg: '#331e27', border: '#5c3645', text: '#e8a2b3' },
+      desc:     { bg: '#19302e', border: '#2f5a56', text: '#7ed3cb' },
+      anc:      { bg: '#332718', border: '#5e482b', text: '#ecc07e' },
+      neutral:  { bg: '#242a34', border: '#3b4454', text: '#b4bfd0' },
     },
     fan: {
       centerBg: '#1d222a',
       centerRing: '#43a89f',
-      emptyFill: 'rgba(38, 44, 56, 0.36)',
-      emptyStroke: 'rgba(74, 85, 104, 0.42)',
-      emptyText: 'rgba(130, 142, 160, 0.38)',
-      hoverFill: '#293240',
+      emptyFill: 'rgba(42, 49, 62, 0.38)',
+      emptyStroke: 'rgba(76, 86, 104, 0.45)',
+      emptyText: 'rgba(130, 142, 160, 0.42)',
+      hoverFill: '#27303d',
       hoverStroke: '#43a89f',
-      selectedFill: '#3a2d1b',
+      selectedFill: '#35291a',
       selectedStroke: '#e59a45',
-      divider: 'rgba(105, 118, 140, 0.36)',
-      gen1: ['#1c2b3c', '#33212a'],
-      gen1Stroke: ['#314c69', '#563747'],
+      divider: 'rgba(115, 128, 148, 0.38)',
+      gen1: ['#1d2d3d', '#341f28'],
+      gen1Stroke: ['#35516d', '#61394a'],
       quadrants: [
-        { even: '#1b2939', odd: '#213145', stroke: '#324964', accent: '#6ea8dc' }, // Paternal-Paternal (slate-blue)
-        { even: '#172c2b', odd: '#1d3635', stroke: '#2c5250', accent: '#4db8ae' }, // Paternal-Maternal (sage-teal)
-        { even: '#2f2718', odd: '#392f1d', stroke: '#55462b', accent: '#e0a34d' }, // Maternal-Paternal (warm-ochre)
-        { even: '#311e26', odd: '#3c252f', stroke: '#5a3847', accent: '#de8298' }, // Maternal-Maternal (soft-rose)
+        { even: '#1a2938', odd: '#203142', stroke: '#324c66', accent: '#5d9bd1' },
+        { even: '#182f2d', odd: '#1e3a37', stroke: '#2e5954', accent: '#43a89f' },
+        { even: '#312618', odd: '#3b2e1d', stroke: '#5c472c', accent: '#e59a45' },
+        { even: '#321e26', odd: '#3c242e', stroke: '#5d3747', accent: '#d47c90' },
       ],
     },
     connect: {
-      focusPalette: ['#43a89f', '#64a2e8', '#b886d8', '#e58e69', '#7ec178', '#8ea6be'],
+      focusPalette: ['#43a89f', '#60a5e8', '#b080d6', '#e08562', '#70b86c', '#8fa3b8'],
       shortest: '#f5a638',
       shortestGlow: 'rgba(245, 166, 56, 0.28)',
       blood: '#f46585',
@@ -170,9 +174,84 @@ const THEMES = {
   },
 };
 
+const FONT_STACK = 'Inter, system-ui, -apple-system, sans-serif';
+const ACCENT_R = 10;
+const ACCENT_A_BOT = (2 * Math.PI) / 3; // cos = -0.5 -> x + 5
+const ACCENT_A_TOP = (4 * Math.PI) / 3; // cos = -0.5 -> x + 5
+
+function createOffscreenCanvas(w, h) {
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w));
+  c.height = Math.max(1, Math.round(h));
+  return c;
+}
+
+// Fixed-slot GPU Texture Atlas: packs many sprites into 1-2 permanent offscreen canvases
+// (eliminates hundreds of per-card/per-portrait VkImage surfaces & GPU allocation stalls!)
+class SpriteAtlas {
+  constructor(slotW, slotH, cols, rows, pages = 1) {
+    this.slotW = slotW;
+    this.slotH = slotH;
+    this.cols = cols;
+    this.rows = rows;
+    this.perPage = cols * rows;
+    this.capacity = this.perPage * pages;
+    this.pages = [];
+    for (let i = 0; i < pages; i++) {
+      const c = createOffscreenCanvas(slotW * cols, slotH * rows);
+      this.pages.push({ canvas: c, ctx: c.getContext('2d') });
+    }
+    this.entries = new Map(); // key -> { pageIdx, slotIdx, sx, sy }
+    this.freeSlots = [];
+    for (let i = this.capacity - 1; i >= 0; i--) this.freeSlots.push(i);
+  }
+
+  get(key) {
+    const e = this.entries.get(key);
+    if (!e) return null;
+    // Refresh LRU order
+    this.entries.delete(key);
+    this.entries.set(key, e);
+    return e;
+  }
+
+  allocate(key) {
+    let slotIdx;
+    if (this.freeSlots.length > 0) {
+      slotIdx = this.freeSlots.pop();
+    } else {
+      const oldestKey = this.entries.keys().next().value;
+      const oldest = this.entries.get(oldestKey);
+      this.entries.delete(oldestKey);
+      slotIdx = oldest.slotIdx;
+    }
+    const pageIdx = Math.floor(slotIdx / this.perPage);
+    const localIdx = slotIdx % this.perPage;
+    const col = localIdx % this.cols;
+    const row = Math.floor(localIdx / this.cols);
+    const sx = col * this.slotW;
+    const sy = row * this.slotH;
+    const page = this.pages[pageIdx];
+    page.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    page.ctx.clearRect(sx, sy, this.slotW, this.slotH);
+    const entry = { pageIdx, slotIdx, canvas: page.canvas, ctx: page.ctx, sx, sy, sw: this.slotW, sh: this.slotH };
+    this.entries.set(key, entry);
+    return entry;
+  }
+
+  clear() {
+    this.entries.clear();
+    this.freeSlots.length = 0;
+    for (let i = this.capacity - 1; i >= 0; i--) this.freeSlots.push(i);
+  }
+}
+
 class ImageCache {
   constructor(onLoad) {
     this.cache = new Map();
+    // Single 1280x1280 GPU Portrait Atlas: 100 pre-clipped 128x128 circular portraits in ONE texture!
+    this.portraitAtlas = null;
+    this.portraitSlotPx = 128;
     this.queue = [];
     this.inFlight = 0;
     this.maxConcurrent = 8;
@@ -191,6 +270,50 @@ class ImageCache {
     return null;
   }
 
+  // Returns an atlas region for a pre-clipped circular portrait (1 shared GPU texture, ZERO per-frame clip!)
+  getCircleSprite(url) {
+    const img = this.get(url);
+    if (!img) return null;
+    if (!this.portraitAtlas) {
+      this.portraitAtlas = new SpriteAtlas(this.portraitSlotPx, this.portraitSlotPx, 10, 10, 1);
+    }
+    let entry = this.portraitAtlas.get(url);
+    if (entry) return entry;
+
+    entry = this.portraitAtlas.allocate(url);
+    const px = this.portraitSlotPx;
+    const pad = 2; // 2px transparent bleed margin between atlas tiles
+    const inner = px - pad * 2;
+    const r = inner / 2;
+    const sctx = entry.ctx;
+
+    sctx.save();
+    sctx.translate(entry.sx + pad, entry.sy + pad);
+    sctx.beginPath();
+    sctx.arc(r, r, r, 0, Math.PI * 2);
+    sctx.closePath();
+    sctx.clip();
+
+    const iw = img.naturalWidth || img.width || 1;
+    const ih = img.naturalHeight || img.height || 1;
+    const scale = Math.max(inner / iw, inner / ih);
+    const dw = iw * scale;
+    const dh = ih * scale;
+    sctx.imageSmoothingEnabled = true;
+    sctx.imageSmoothingQuality = 'high';
+    sctx.drawImage(img, (inner - dw) / 2, (inner - dh) / 2, dw, dh);
+    sctx.restore();
+
+    entry.ix = entry.sx + pad;
+    entry.iy = entry.sy + pad;
+    entry.isize = inner;
+    return entry;
+  }
+
+  clearCircleSprites() {
+    if (this.portraitAtlas) this.portraitAtlas.clear();
+  }
+
   _pump() {
     while (this.inFlight < this.maxConcurrent && this.queue.length > 0) {
       const url = this.queue.shift();
@@ -200,12 +323,19 @@ class ImageCache {
       this.inFlight++;
       const img = new Image();
       img.decoding = 'async';
-      img.onload = () => {
+      const finishLoaded = () => {
         entry.status = 'loaded';
         entry.img = img;
         this.inFlight--;
         this.onLoad();
         this._pump();
+      };
+      img.onload = () => {
+        if (typeof img.decode === 'function') {
+          img.decode().then(finishLoaded, finishLoaded);
+        } else {
+          finishLoaded();
+        }
       };
       img.onerror = () => {
         entry.status = 'error';
@@ -214,6 +344,106 @@ class ImageCache {
       };
       img.src = url;
     }
+  }
+}
+
+class TextMetricsCache {
+  constructor(maxEntries = 4500) {
+    this.maxEntries = maxEntries;
+    this.widths = new Map();
+    this.truncated = new Map();
+    this.wrapped = new Map();
+  }
+
+  clear() {
+    this.widths.clear();
+    this.truncated.clear();
+    this.wrapped.clear();
+  }
+
+  _evictIfNeeded(map) {
+    if (map.size >= this.maxEntries) {
+      // Drop oldest 25% in one sweep to keep amortized O(1)
+      const drop = this.maxEntries >> 2;
+      let i = 0;
+      for (const k of map.keys()) {
+        map.delete(k);
+        if (++i >= drop) break;
+      }
+    }
+  }
+
+  measureWidth(ctx, font, text) {
+    if (!text) return 0;
+    const key = `${font}\0${text}`;
+    let w = this.widths.get(key);
+    if (w !== undefined) return w;
+    if (ctx.font !== font) ctx.font = font;
+    w = ctx.measureText(text).width;
+    this._evictIfNeeded(this.widths);
+    this.widths.set(key, w);
+    return w;
+  }
+
+  truncate(ctx, font, text, maxWidth) {
+    if (!text) return '';
+    const mw = Math.floor(maxWidth);
+    if (mw <= 8) return '';
+    const key = `${font}\0${mw}\0${text}`;
+    let out = this.truncated.get(key);
+    if (out !== undefined) return out;
+
+    if (ctx.font !== font) ctx.font = font;
+    if (ctx.measureText(text).width <= mw) {
+      out = text;
+    } else {
+      let lo = 0;
+      let hi = text.length;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (ctx.measureText(text.slice(0, mid) + '…').width <= mw) lo = mid;
+        else hi = mid - 1;
+      }
+      out = lo > 0 ? text.slice(0, lo) + '…' : '…';
+    }
+    this._evictIfNeeded(this.truncated);
+    this.truncated.set(key, out);
+    return out;
+  }
+
+  wrapTwoLines(ctx, font, text, maxWidth) {
+    if (!text) return [];
+    const mw = Math.floor(maxWidth);
+    if (mw <= 8) return [];
+    const key = `${font}\0${mw}\0${text}`;
+    let out = this.wrapped.get(key);
+    if (out !== undefined) return out;
+
+    if (ctx.font !== font) ctx.font = font;
+    if (ctx.measureText(text).width <= mw) {
+      out = [text];
+    } else {
+      const words = text.split(/\s+/).filter(Boolean);
+      if (words.length <= 1) {
+        out = [this.truncate(ctx, font, text, mw)];
+      } else {
+        let line1 = words[0];
+        let idx = 1;
+        while (idx < words.length && ctx.measureText(line1 + ' ' + words[idx]).width <= mw) {
+          line1 += ' ' + words[idx];
+          idx++;
+        }
+        if (idx >= words.length) {
+          out = [this.truncate(ctx, font, line1, mw)];
+        } else {
+          const rest = words.slice(idx).join(' ');
+          out = [this.truncate(ctx, font, line1, mw), this.truncate(ctx, font, rest, mw)];
+        }
+      }
+    }
+    this._evictIfNeeded(this.wrapped);
+    this.wrapped.set(key, out);
+    return out;
   }
 }
 
@@ -226,6 +456,17 @@ function roundRectPath(ctx, x, y, w, h, r) {
   ctx.arcTo(x, y + h, x, y, rad);
   ctx.arcTo(x, y, x + w, y, rad);
   ctx.closePath();
+}
+
+// Exact 5px left accent stripe inside a 10px rounded-rect card — ZERO ctx.clip(), ZERO save/restore!
+function fillLeftAccentBar(ctx, x, y, h, color) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(x + ACCENT_R, y + h - ACCENT_R, ACCENT_R, ACCENT_A_BOT, Math.PI);
+  ctx.lineTo(x, y + ACCENT_R);
+  ctx.arc(x + ACCENT_R, y + ACCENT_R, ACCENT_R, Math.PI, ACCENT_A_TOP);
+  ctx.closePath();
+  ctx.fill();
 }
 
 function initialsOf(person) {
@@ -254,35 +495,6 @@ function compactLifespan(p) {
   return '';
 }
 
-function truncateText(ctx, text, maxWidth) {
-  if (!text) return '';
-  if (maxWidth <= 8) return '';
-  if (ctx.measureText(text).width <= maxWidth) return text;
-  let lo = 0, hi = text.length;
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1;
-    if (ctx.measureText(text.slice(0, mid) + '…').width <= maxWidth) lo = mid;
-    else hi = mid - 1;
-  }
-  return lo > 0 ? text.slice(0, lo) + '…' : '…';
-}
-
-function wrapTwoLines(ctx, text, maxWidth) {
-  if (!text) return [];
-  if (ctx.measureText(text).width <= maxWidth) return [text];
-  const words = text.split(/\s+/).filter(Boolean);
-  if (words.length <= 1) return [truncateText(ctx, text, maxWidth)];
-  let line1 = words[0];
-  let idx = 1;
-  while (idx < words.length && ctx.measureText(line1 + ' ' + words[idx]).width <= maxWidth) {
-    line1 += ' ' + words[idx];
-    idx++;
-  }
-  if (idx >= words.length) return [truncateText(ctx, line1, maxWidth)];
-  const rest = words.slice(idx).join(' ');
-  return [truncateText(ctx, line1, maxWidth), truncateText(ctx, rest, maxWidth)];
-}
-
 // Draw an orthogonal polyline with smooth rounded corners
 function traceRoundedPolyline(ctx, pts, radius = 8) {
   if (pts.length < 2) return;
@@ -309,6 +521,39 @@ function traceRoundedPolyline(ctx, pts, radius = 8) {
   }
   const last = pts[pts.length - 1];
   ctx.lineTo(last[0], last[1]);
+}
+
+function spatialKey(gx, gy) {
+  return ((gx + 32768) * 65536) + (gy + 32768);
+}
+
+// Precompute tight world-space bounding box of an annular fan wedge (exact across cardinal angles)
+function computeWedgeBounds(w) {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  const check = (r, a) => {
+    const x = Math.cos(a) * r;
+    const y = Math.sin(a) * r;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  };
+  check(w.rIn, w.a0);
+  check(w.rIn, w.a1);
+  check(w.rOut, w.a0);
+  check(w.rOut, w.a1);
+  const step = Math.PI / 2;
+  let k = Math.ceil(w.a0 / step);
+  while (k * step < w.a1) {
+    const ca = k * step;
+    check(w.rIn, ca);
+    check(w.rOut, ca);
+    k++;
+  }
+  w._minX = minX - 4;
+  w._maxX = maxX + 4;
+  w._minY = minY - 4;
+  w._maxY = maxY + 4;
 }
 
 export class TreeCanvas {
@@ -363,18 +608,188 @@ export class TreeCanvas {
     this.width = 1;
     this.height = 1;
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this._canvasRect = { left: 0, top: 0, width: 1, height: 1 };
+    this._cachedInsets = null;
+    this._lastZoomPct = -1;
 
-    this.dirty = true;
+    // Performance caches
+    this.textCache = new TextMetricsCache(4500);
+    this._personTextCache = new Map();
+    this._gridTileCanvas = null;
+    this._gridPattern = null;
+    this._gridKey = '';
+    this._sprites = null;
+    this._spritesKey = '';
+    this._cardAtlas = null;
+    this._cardAtlasDpr = 0;
+    this._fanCacheCanvas = null;
+    this._fanCacheMeta = null;
+    this._fanCacheKey = '';
+    this._fanCacheDirty = true;
+    this._minimapStaticCanvas = null;
+    this._minimapMeta = null;
+    this._minimapDirty = true;
+
+    this.dirty = false;
     this.rafId = null;
-    this.imageCache = new ImageCache(() => this.requestRender());
+    this._boundTick = (now) => this._tick(now);
+    this.imageCache = new ImageCache(() => {
+      if (this.layout?.kind === 'fan') this._fanCacheDirty = true;
+      this.requestRender();
+    });
 
     this._bindEvents();
     this.resize();
-    this._startLoop();
+    this.requestRender();
+  }
+
+  invalidateInsets() {
+    this._cachedInsets = null;
+  }
+
+  invalidateTextCache() {
+    this.textCache.clear();
+    this._personTextCache.clear();
+    if (this._cardAtlas) this._cardAtlas.clear();
+    this._fanCacheDirty = true;
+    this.requestRender();
+  }
+
+  _getPersonStrings(p) {
+    let s = this._personTextCache.get(p.id);
+    if (s && s._ref === p) return s;
+
+    const life = lifespanText(p);
+    const compactLife = compactLifespan(p);
+    let sub1 = life;
+    const dnLower = (p.display_name || '').toLowerCase();
+    if (p.nickname && !dnLower.includes(p.nickname.toLowerCase())) {
+      sub1 = sub1 ? `"${p.nickname}" · ${sub1}` : `"${p.nickname}"`;
+    } else if (p.surname && !dnLower.includes(p.surname.toLowerCase())) {
+      const neeLbl = t('canvas.nee', { surname: p.surname });
+      sub1 = sub1 ? `${neeLbl} · ${sub1}` : neeLbl;
+    }
+    const placeRaw = p.birth_place || p.death_place || p.occupation || '';
+    const placeShort = placeRaw ? placeRaw.split(',')[0].trim() : '';
+    const initials = initialsOf(p);
+    const badgesW = (p.media_count > 1 ? 26 : 0) + (p.evidence_count > 0 ? 26 : 0) + (p.remarks_count > 0 ? 26 : 0);
+
+    s = { _ref: p, life, compactLife, sub1, placeShort, initials, badgesW };
+    this._personTextCache.set(p.id, s);
+    return s;
+  }
+
+  _ensureSprites() {
+    const fanR = this.layout?.fan?.centerRadius || 92;
+    const key = `${this.themeName}|${this.dpr}|${fanR}`;
+    if (this._sprites && this._spritesKey === key) return this._sprites;
+
+    const T = THEMES[this.themeName];
+    const dpr = this.dpr;
+
+    const makeCardShadow = (blur, offsetY) => {
+      const pad = 24;
+      const cw = CARD_W + pad * 2;
+      const ch = CARD_H + pad * 2;
+      const canvas = createOffscreenCanvas(cw * dpr, ch * dpr);
+      const sctx = canvas.getContext('2d');
+      sctx.scale(dpr, dpr);
+      sctx.shadowColor = T.cardShadow;
+      sctx.shadowBlur = blur;
+      sctx.shadowOffsetX = 0;
+      sctx.shadowOffsetY = offsetY;
+      roundRectPath(sctx, pad, pad, CARD_W, CARD_H, 10);
+      sctx.fillStyle = T.cardBg;
+      sctx.fill();
+      // Punch out interior so semi-transparent/dimmed cards never darken
+      sctx.shadowColor = 'transparent';
+      sctx.shadowBlur = 0;
+      sctx.shadowOffsetY = 0;
+      sctx.globalCompositeOperation = 'destination-out';
+      roundRectPath(sctx, pad, pad, CARD_W, CARD_H, 10);
+      sctx.fillStyle = '#000';
+      sctx.fill();
+      return { canvas, pad, w: cw, h: ch };
+    };
+
+    const makeCircleShadow = (radius, blur, offsetY) => {
+      const pad = Math.ceil(blur + Math.abs(offsetY) + 6);
+      const dim = (radius + pad) * 2;
+      const canvas = createOffscreenCanvas(dim * dpr, dim * dpr);
+      const sctx = canvas.getContext('2d');
+      sctx.scale(dpr, dpr);
+      const c = radius + pad;
+      sctx.shadowColor = T.cardShadow;
+      sctx.shadowBlur = blur;
+      sctx.shadowOffsetX = 0;
+      sctx.shadowOffsetY = offsetY;
+      sctx.beginPath();
+      sctx.arc(c, c, radius, 0, Math.PI * 2);
+      sctx.fillStyle = T.cardBg;
+      sctx.fill();
+      sctx.shadowColor = 'transparent';
+      sctx.shadowBlur = 0;
+      sctx.shadowOffsetY = 0;
+      sctx.globalCompositeOperation = 'destination-out';
+      sctx.beginPath();
+      sctx.arc(c, c, radius, 0, Math.PI * 2);
+      sctx.fillStyle = '#000';
+      sctx.fill();
+      return { canvas, half: c, size: dim };
+    };
+
+    this._sprites = {
+      cardNormal: makeCardShadow(8, 2),
+      cardElevated: makeCardShadow(16, 4),
+      plusNormal: makeCircleShadow(10.5, 5, 2),
+      plusHover: makeCircleShadow(10.5, 10, 2),
+      fanCenterNormal: makeCircleShadow(fanR, 12, 3),
+      fanCenterHover: makeCircleShadow(fanR, 20, 3),
+    };
+    this._spritesKey = key;
+    return this._sprites;
+  }
+
+  // Permanent world-space 40x40 dot-grid pattern built ONCE per (theme, dpr) — ZERO GPU texture allocs during pan/zoom!
+  _getWorldGridPattern(themeName, T) {
+    const key = `${themeName}|${this.dpr}`;
+    if (this._gridPattern && this._gridKey === key) {
+      return this._gridPattern;
+    }
+    const worldStep = 40;
+    const scale = 2; // Crisp 80x80 tile mapped to 40x40 world units
+    if (!this._gridTileCanvas) {
+      this._gridTileCanvas = createOffscreenCanvas(worldStep * scale, worldStep * scale);
+    } else {
+      this._gridTileCanvas.width = worldStep * scale;
+      this._gridTileCanvas.height = worldStep * scale;
+    }
+    const gctx = this._gridTileCanvas.getContext('2d');
+    gctx.clearRect(0, 0, worldStep * scale, worldStep * scale);
+    gctx.fillStyle = T.grid;
+    gctx.beginPath();
+    gctx.arc(scale, scale, 1.35 * scale, 0, Math.PI * 2);
+    gctx.fill();
+
+    const pat = this.ctx.createPattern(this._gridTileCanvas, 'repeat');
+    if (pat && typeof DOMMatrix !== 'undefined') {
+      pat.setTransform(new DOMMatrix().scale(1 / scale, 1 / scale));
+    }
+    this._gridPattern = pat;
+    this._gridKey = key;
+    return pat;
   }
 
   setTheme(name) {
-    this.themeName = name === 'dark' ? 'dark' : 'light';
+    const next = name === 'dark' ? 'dark' : 'light';
+    if (this.themeName !== next) {
+      this.themeName = next;
+      this._sprites = null;
+      this._gridKey = '';
+      if (this._cardAtlas) this._cardAtlas.clear();
+      this._fanCacheDirty = true;
+      this._minimapDirty = true;
+    }
     this.requestRender();
   }
 
@@ -387,18 +802,37 @@ export class TreeCanvas {
     this.hoveredNode = null;
     this.hoveredBadge = null;
     this.hoveredPlus = null;
+    this._personTextCache.clear();
+    if (this._cardAtlas) this._cardAtlas.clear();
+    this._fanCacheDirty = true;
+    this._minimapDirty = true;
+    this._cachedInsets = null;
+    if (layout?.kind === 'fan' && layout.fan?.wedges) {
+      for (const w of layout.fan.wedges) {
+        if (w._minX === undefined) computeWedgeBounds(w);
+      }
+    }
     this._buildSpatialIndex();
     this.requestRender();
   }
 
   setSelection(selectedId, lineage) {
+    const changed = this.selectedId !== selectedId;
     this.selectedId = selectedId;
     if (lineage) this.lineage = lineage;
+    if (changed) {
+      this._minimapDirty = true;
+      this._fanCacheDirty = true;
+    }
     this.requestRender();
   }
 
   setConnectLayer(layer) {
-    this.connectLayer = (layer === 'shortest' || layer === 'blood') ? layer : 'both';
+    const next = (layer === 'shortest' || layer === 'blood') ? layer : 'both';
+    if (this.connectLayer !== next) {
+      this.connectLayer = next;
+      this._minimapDirty = true;
+    }
     this.requestRender();
   }
 
@@ -446,7 +880,10 @@ export class TreeCanvas {
     };
   }
 
-  getViewportInsets() {
+  getViewportInsets(force = false) {
+    if (!force && this._cachedInsets) {
+      return this._cachedInsets;
+    }
     const isNarrow = this.width < 768;
     let top = isNarrow ? 64 : 72;
     let genTop = top + 28;
@@ -503,7 +940,8 @@ export class TreeCanvas {
         right = Math.max(right, Math.ceil(this.width - r.left) + 12);
       }
     }
-    return { top, bottom, left, right, genTop };
+    this._cachedInsets = { top, bottom, left, right, genTop };
+    return this._cachedInsets;
   }
 
   _shouldShowPlus(n) {
@@ -552,12 +990,13 @@ export class TreeCanvas {
   setMinimapVisible(vis) {
     this.showMinimap = !!vis;
     if (this.minimap) this.minimap.style.display = vis ? 'block' : 'none';
+    if (this.showMinimap) this._minimapDirty = true;
     this.requestRender();
   }
 
   _buildSpatialIndex() {
     this.spatialGrid.clear();
-    if (this.layout?.kind === 'fan') return; // Polar O(1) hit-testing!
+    if (this.layout?.kind === 'fan') return;
     const cs = this.cellSize;
     for (const n of this.layout.nodes) {
       const x0 = Math.floor((n.x - CARD_W / 2 - 44) / cs);
@@ -566,7 +1005,7 @@ export class TreeCanvas {
       const y1 = Math.floor((n.y + CARD_H / 2 + 32) / cs);
       for (let gx = x0; gx <= x1; gx++) {
         for (let gy = y0; gy <= y1; gy++) {
-          const key = `${gx},${gy}`;
+          const key = spatialKey(gx, gy);
           let arr = this.spatialGrid.get(key);
           if (!arr) { arr = []; this.spatialGrid.set(key, arr); }
           arr.push(n);
@@ -616,7 +1055,8 @@ export class TreeCanvas {
   }
 
   hitTest(sx, sy, isTouch = false) {
-    const { x: wx, y: wy } = this.screenToWorld(sx, sy);
+    const wx = (sx - this.width / 2) / this.cam.scale + this.cam.x;
+    const wy = (sy - this.height / 2) / this.cam.scale + this.cam.y;
 
     if (this.layout?.kind === 'fan') {
       return this._hitTestFan(wx, wy);
@@ -624,17 +1064,20 @@ export class TreeCanvas {
 
     const gx = Math.floor(wx / this.cellSize);
     const gy = Math.floor(wy / this.cellSize);
-    const candidates = this.spatialGrid.get(`${gx},${gy}`);
+    const candidates = this.spatialGrid.get(spatialKey(gx, gy));
     if (!candidates) return { node: null, badge: null, plus: null };
 
     // Check '+' quick-add buttons first when zoomed in enough
-    if (this.cam.scale >= 0.40) {
+    if (this.allowEdit && this.cam.scale >= 0.40) {
       const plusR = Math.max(14, (isTouch ? 24 : 15) / this.cam.scale);
+      const plusR2 = plusR * plusR;
       for (let i = candidates.length - 1; i >= 0; i--) {
         const n = candidates[i];
         if (this._shouldShowPlus(n)) {
           const pp = this._getPlusPos(n);
-          if (Math.hypot(wx - pp.x, wy - pp.y) <= plusR) {
+          const dx = wx - pp.x;
+          const dy = wy - pp.y;
+          if (dx * dx + dy * dy <= plusR2) {
             return { node: n, badge: null, plus: n };
           }
         }
@@ -662,14 +1105,23 @@ export class TreeCanvas {
       }
     }
 
+    const hw = CARD_W / 2;
+    const hh = CARD_H / 2;
     for (let i = candidates.length - 1; i >= 0; i--) {
       const n = candidates[i];
-      if (wx >= n.x - CARD_W / 2 && wx <= n.x + CARD_W / 2 &&
-          wy >= n.y - CARD_H / 2 && wy <= n.y + CARD_H / 2) {
+      if (wx >= n.x - hw && wx <= n.x + hw && wy >= n.y - hh && wy <= n.y + hh) {
         return { node: n, badge: null, plus: null };
       }
     }
     return { node: null, badge: null, plus: null };
+  }
+
+  _notifyZoomChange(scale) {
+    const pct = Math.round(scale * 100);
+    if (pct !== this._lastZoomPct) {
+      this._lastZoomPct = pct;
+      this.callbacks.onZoomChange?.(scale);
+    }
   }
 
   flyTo(worldX, worldY, targetScale = null, duration = 380) {
@@ -679,13 +1131,14 @@ export class TreeCanvas {
       this.cam.x = worldX;
       this.cam.y = worldY;
       this.cam.scale = s;
+      this._notifyZoomChange(s);
       this.requestRender();
       return;
     }
     this.anim = {
       startTime: performance.now(),
       duration,
-      from: { ...this.cam },
+      from: { x: this.cam.x, y: this.cam.y, scale: this.cam.scale },
       to: { x: worldX, y: worldY, scale: s },
     };
     this.requestRender();
@@ -700,7 +1153,7 @@ export class TreeCanvas {
     if (!node) return false;
     const defaultMin = this.width < 640 ? 0.78 : 0.85;
     const s = targetScale ?? Math.max(this.cam.scale, defaultMin);
-    const insets = this.getViewportInsets();
+    const insets = this.getViewportInsets(true);
     const usableCx = (insets.left + (this.width - insets.right)) / 2;
     const usableCy = (insets.top + (this.height - insets.bottom)) / 2;
     const camX = node.x - (usableCx - this.width / 2) / s;
@@ -713,15 +1166,14 @@ export class TreeCanvas {
     const hasTopColPills = Boolean(
       this.showGenGuides && this.layout?.genCols?.length && this.width >= 640
     );
-    // Floating Gen -N column pills extend to insets.genTop + 16; keep clear breathing room below them
     return hasTopColPills ? Math.max(insets.top, insets.genTop + 28) : insets.top;
   }
 
-  computeFitScale(padding = null) {
+  computeFitScale(padding = null, insetsOverride = null) {
     const b = this.layout.bounds;
     const bw = Math.max(260, b.maxX - b.minX);
     const bh = Math.max(160, b.maxY - b.minY);
-    const insets = this.getViewportInsets();
+    const insets = insetsOverride || this.getViewportInsets(true);
     const topInset = this._getFitTopInset(insets);
     const padX = padding ?? (this.width < 640 ? 20 : 56);
     const padY = padding ?? (this.width < 640 ? 20 : 40);
@@ -732,9 +1184,9 @@ export class TreeCanvas {
 
   fitBounds(duration = 380, padding = null) {
     const b = this.layout.bounds;
-    const insets = this.getViewportInsets();
+    const insets = this.getViewportInsets(true);
     const topInset = this._getFitTopInset(insets);
-    const scale = this.computeFitScale(padding);
+    const scale = this.computeFitScale(padding, insets);
     const usableCx = (insets.left + (this.width - insets.right)) / 2;
     const usableCy = (topInset + (this.height - insets.bottom)) / 2;
     const centerWorldX = (b.minX + b.maxX) / 2;
@@ -754,14 +1206,24 @@ export class TreeCanvas {
     this.cam.x = wx - (screenX - this.width / 2) / newScale;
     this.cam.y = wy - (screenY - this.height / 2) / newScale;
     this.requestRender();
-    this.callbacks.onZoomChange?.(newScale);
+    this._notifyZoomChange(newScale);
   }
 
   resize() {
     const rect = this.canvas.parentElement.getBoundingClientRect();
+    const newDpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (newDpr !== this.dpr) {
+      this.dpr = newDpr;
+      this._sprites = null;
+      this._gridKey = '';
+      if (this._cardAtlas) this._cardAtlas.clear();
+      this._fanCacheDirty = true;
+      this.imageCache.clearCircleSprites();
+    }
     this.width = Math.max(1, Math.floor(rect.width));
     this.height = Math.max(1, Math.floor(rect.height));
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this._canvasRect = { left: rect.left, top: rect.top, width: this.width, height: this.height };
+    this._cachedInsets = null;
     this.canvas.width = Math.floor(this.width * this.dpr);
     this.canvas.height = Math.floor(this.height * this.dpr);
     this.canvas.style.width = `${this.width}px`;
@@ -774,34 +1236,39 @@ export class TreeCanvas {
       this.minimap.height = Math.floor(mh * this.dpr);
       this.minimap.style.width = `${mw}px`;
       this.minimap.style.height = `${mh}px`;
+      this._minimapDirty = true;
     }
     this.requestRender();
   }
 
+  // Demand-driven RAF scheduler: ZERO idle CPU wakeups when static!
   requestRender() {
     this.dirty = true;
+    if (this.rafId === null) {
+      this.rafId = requestAnimationFrame(this._boundTick);
+    }
   }
 
-  _startLoop() {
-    const tick = (now) => {
-      if (this.anim) {
-        const tVal = Math.min(1, (now - this.anim.startTime) / this.anim.duration);
-        const ease = 1 - Math.pow(1 - tVal, 3);
-        this.cam.x = this.anim.from.x + (this.anim.to.x - this.anim.from.x) * ease;
-        this.cam.y = this.anim.from.y + (this.anim.to.y - this.anim.from.y) * ease;
-        this.cam.scale = this.anim.from.scale + (this.anim.to.scale - this.anim.from.scale) * ease;
-        this.dirty = true;
-        this.callbacks.onZoomChange?.(this.cam.scale);
-        if (tVal >= 1) this.anim = null;
-      }
-      if (this.dirty) {
-        this.dirty = false;
-        this._render();
-        if (this.showMinimap && this.mctx) this._renderMinimap();
-      }
-      this.rafId = requestAnimationFrame(tick);
-    };
-    this.rafId = requestAnimationFrame(tick);
+  _tick(now) {
+    this.rafId = null;
+    if (this.anim) {
+      const tVal = Math.min(1, (now - this.anim.startTime) / this.anim.duration);
+      const ease = 1 - Math.pow(1 - tVal, 3);
+      this.cam.x = this.anim.from.x + (this.anim.to.x - this.anim.from.x) * ease;
+      this.cam.y = this.anim.from.y + (this.anim.to.y - this.anim.from.y) * ease;
+      this.cam.scale = this.anim.from.scale + (this.anim.to.scale - this.anim.from.scale) * ease;
+      this.dirty = true;
+      this._notifyZoomChange(this.cam.scale);
+      if (tVal >= 1) this.anim = null;
+    }
+    if (this.dirty) {
+      this.dirty = false;
+      this._render();
+      if (this.showMinimap && this.mctx) this._renderMinimap();
+    }
+    if (this.anim || this.dirty) {
+      this.rafId = requestAnimationFrame(this._boundTick);
+    }
   }
 
   _bindEvents() {
@@ -828,9 +1295,8 @@ export class TreeCanvas {
     });
 
     this.canvas.addEventListener('pointermove', (e) => {
-      const rect = this.canvas.getBoundingClientRect();
-      const sx = e.clientX - rect.left;
-      const sy = e.clientY - rect.top;
+      const sx = e.clientX - this._canvasRect.left;
+      const sy = e.clientY - this._canvasRect.top;
 
       if (this.pointers.has(e.pointerId)) {
         this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
@@ -848,8 +1314,8 @@ export class TreeCanvas {
           this.cam.y -= mdy / this.cam.scale;
         }
         if (this.pinchDist > 4 && dist > 4) {
-          const cx = midX - rect.left;
-          const cy = midY - rect.top;
+          const cx = midX - this._canvasRect.left;
+          const cy = midY - this._canvasRect.top;
           this.zoomBy(dist / this.pinchDist, cx, cy);
         } else {
           this.requestRender();
@@ -864,7 +1330,7 @@ export class TreeCanvas {
         const dx = e.clientX - this.dragStart.x;
         const dy = e.clientY - this.dragStart.y;
         const thresh = this.dragPointerType === 'touch' ? 9 : 4;
-        if (Math.hypot(dx, dy) > thresh) this.dragMoved = true;
+        if (!this.dragMoved && (dx * dx + dy * dy > thresh * thresh)) this.dragMoved = true;
         if (this.dragMoved) {
           this.cam.x = this.dragStart.camX - dx / this.cam.scale;
           this.cam.y = this.dragStart.camY - dy / this.cam.scale;
@@ -884,7 +1350,10 @@ export class TreeCanvas {
         this.hoveredNode = hit.node;
         this.hoveredBadge = hit.badge;
         this.hoveredPlus = hit.plus;
-        this.canvas.style.cursor = (hit.node || hit.plus) ? 'pointer' : 'grab';
+        const nextCursor = (hit.node || hit.plus) ? 'pointer' : 'grab';
+        if (this.canvas.style.cursor !== nextCursor) {
+          this.canvas.style.cursor = nextCursor;
+        }
         this.requestRender();
       }
     });
@@ -908,9 +1377,8 @@ export class TreeCanvas {
       }
       if (!this.isDragging) return;
       this.isDragging = false;
-      const rect = this.canvas.getBoundingClientRect();
-      const sx = e.clientX - rect.left;
-      const sy = e.clientY - rect.top;
+      const sx = e.clientX - this._canvasRect.left;
+      const sy = e.clientY - this._canvasRect.top;
       const hit = this.hitTest(sx, sy, wasTouch);
       this.canvas.style.cursor = (hit.node || hit.plus) ? 'pointer' : 'grab';
 
@@ -931,8 +1399,7 @@ export class TreeCanvas {
     this.canvas.addEventListener('pointercancel', onUp);
 
     this.canvas.addEventListener('dblclick', (e) => {
-      const rect = this.canvas.getBoundingClientRect();
-      const hit = this.hitTest(e.clientX - rect.left, e.clientY - rect.top);
+      const hit = this.hitTest(e.clientX - this._canvasRect.left, e.clientY - this._canvasRect.top);
       if (hit.node && !hit.plus && !hit.badge) {
         this.callbacks.onFocusPerson?.(hit.node.personId);
       }
@@ -940,9 +1407,8 @@ export class TreeCanvas {
 
     this.canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
-      const rect = this.canvas.getBoundingClientRect();
-      const sx = e.clientX - rect.left;
-      const sy = e.clientY - rect.top;
+      const sx = e.clientX - this._canvasRect.left;
+      const sy = e.clientY - this._canvasRect.top;
       const delta = e.deltaY;
       const factor = Math.exp(-delta * (e.ctrlKey ? 0.01 : 0.0014));
       this.zoomBy(factor, sx, sy);
@@ -969,7 +1435,7 @@ export class TreeCanvas {
       };
       this.minimap.addEventListener('pointerdown', (e) => {
         this.minimapDragging = true;
-        this.minimap.setPointerCapture(e.pointerId);
+        try { this.minimap.setPointerCapture(e.pointerId); } catch { /* ignore */ }
         jumpMinimap(e);
       });
       this.minimap.addEventListener('pointermove', (e) => {
@@ -981,33 +1447,27 @@ export class TreeCanvas {
   }
 
   _drawPortraitCircle(ctx, p, cx, cy, r, T, borderColor = null, borderW = 1.2) {
-    const accent = p.sex === 'M' ? T.male : (p.sex === 'F' ? T.female : T.other);
-    const soft = p.sex === 'M' ? T.maleSoft : (p.sex === 'F' ? T.femaleSoft : T.otherSoft);
     const size = r * 2;
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.closePath();
-    ctx.fillStyle = soft;
-    ctx.fill();
+    const sprite = p.thumb_url ? this.imageCache.getCircleSprite(p.thumb_url) : null;
 
-    const img = p.thumb_url ? this.imageCache.get(p.thumb_url) : null;
-    if (img) {
-      ctx.clip();
-      const iw = img.naturalWidth || img.width;
-      const ih = img.naturalHeight || img.height;
-      const scale = Math.max(size / iw, size / ih);
-      const dw = iw * scale;
-      const dh = ih * scale;
-      ctx.drawImage(img, cx - dw / 2, cy - dh / 2, dw, dh);
+    if (sprite) {
+      // Single pre-clipped circular atlas draw — ONE shared GPU texture, ZERO ctx.clip()!
+      ctx.drawImage(sprite.canvas, sprite.ix, sprite.iy, sprite.isize, sprite.isize, cx - r, cy - r, size, size);
     } else {
+      const accent = p.sex === 'M' ? T.male : (p.sex === 'F' ? T.female : T.other);
+      const soft = p.sex === 'M' ? T.maleSoft : (p.sex === 'F' ? T.femaleSoft : T.otherSoft);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fillStyle = soft;
+      ctx.fill();
+
+      const ps = this._getPersonStrings(p);
       ctx.fillStyle = accent;
-      ctx.font = `700 ${Math.max(10, Math.round(r * 0.64))}px Inter, system-ui, -apple-system, sans-serif`;
+      ctx.font = `700 ${Math.max(10, Math.round(r * 0.64))}px ${FONT_STACK}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(initialsOf(p), cx, cy + 0.5);
+      ctx.fillText(ps.initials, cx, cy + 0.5);
     }
-    ctx.restore();
 
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
@@ -1020,9 +1480,8 @@ export class TreeCanvas {
     const label = m.relationType === 'divorced'
       ? (m.marriageYear ? `×${m.marriageYear}` : '×')
       : `${m.marriageYear}`;
-    ctx.save();
-    ctx.font = '600 9.5px Inter, system-ui, -apple-system, sans-serif';
-    const tw = ctx.measureText(label).width;
+    const font = `600 9.5px ${FONT_STACK}`;
+    const tw = this.textCache.measureWidth(ctx, font, label);
     const pw = tw + 8;
     roundRectPath(ctx, mx - pw / 2, my - 7, pw, 14, 7);
     ctx.fillStyle = T.pillYearBg;
@@ -1031,10 +1490,10 @@ export class TreeCanvas {
     ctx.lineWidth = 1;
     ctx.stroke();
     ctx.fillStyle = T.textSecondary;
+    ctx.font = font;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(label, mx, my + 0.5);
-    ctx.restore();
   }
 
   _render() {
@@ -1049,32 +1508,10 @@ export class TreeCanvas {
     ctx.fillStyle = T.bg;
     ctx.fillRect(0, 0, width, height);
 
-    // 2. Subtle dot grid in screen space when zoomed in enough
-    if (cam.scale >= 0.32) {
-      const step = 40 * cam.scale;
-      if (step >= 14) {
-        const startX = ((-cam.x * cam.scale + width / 2) % step + step) % step;
-        const startY = ((-cam.y * cam.scale + height / 2) % step + step) % step;
-        ctx.fillStyle = T.grid;
-        for (let x = startX; x < width; x += step) {
-          for (let y = startY; y < height; y += step) {
-            ctx.fillRect(x, y, 1.5, 1.5);
-          }
-        }
-      }
-    }
-
     // Transform into world space
     ctx.translate(width / 2, height / 2);
     ctx.scale(cam.scale, cam.scale);
     ctx.translate(-cam.x, -cam.y);
-
-    if (this.layout?.kind === 'fan') {
-      this._renderFan(ctx, T);
-      ctx.restore();
-      this.callbacks.onRender?.();
-      return;
-    }
 
     // Visible world rectangle (with margin for frustum culling)
     const halfW = (width / 2) / cam.scale;
@@ -1084,30 +1521,50 @@ export class TreeCanvas {
     const viewTop = cam.y - halfH - CARD_H * 2;
     const viewBottom = cam.y + halfH + CARD_H * 2;
 
-    // 3a. Subtle horizontal generation guide lines (vertical modes)
-    if (this.showGenGuides && this.layout.genRows?.length) {
-      ctx.strokeStyle = T.genLine;
-      ctx.lineWidth = 1 / cam.scale;
-      for (const row of this.layout.genRows) {
-        if (row.y < viewTop || row.y > viewBottom) continue;
-        ctx.beginPath();
-        ctx.moveTo(viewLeft, row.y);
-        ctx.lineTo(viewRight, row.y);
-        ctx.stroke();
+    // 2. Subtle dot grid via permanent world-space CanvasPattern (1 fillRect, ZERO texture reallocation!)
+    if (cam.scale >= 0.35) {
+      const gridPat = this._getWorldGridPattern(this.themeName, T);
+      if (gridPat) {
+        ctx.fillStyle = gridPat;
+        ctx.fillRect(cam.x - halfW, cam.y - halfH, halfW * 2, halfH * 2);
       }
     }
 
-    // 3b. Subtle vertical generation guide columns (compass & horizontal modes)
+    if (this.layout?.kind === 'fan') {
+      this._renderFan(ctx, T, viewLeft, viewRight, viewTop, viewBottom);
+      ctx.restore();
+      this.callbacks.onRender?.();
+      return;
+    }
+
+    // 3a. Batched horizontal generation guide lines (1 stroke call!)
+    if (this.showGenGuides && this.layout.genRows?.length) {
+      ctx.strokeStyle = T.genLine;
+      ctx.lineWidth = 1 / cam.scale;
+      ctx.beginPath();
+      let anyRow = false;
+      for (const row of this.layout.genRows) {
+        if (row.y < viewTop || row.y > viewBottom) continue;
+        ctx.moveTo(viewLeft, row.y);
+        ctx.lineTo(viewRight, row.y);
+        anyRow = true;
+      }
+      if (anyRow) ctx.stroke();
+    }
+
+    // 3b. Batched vertical generation guide columns (1 stroke call!)
     if (this.showGenGuides && this.layout.genCols?.length) {
       ctx.strokeStyle = T.genLine;
       ctx.lineWidth = 1 / cam.scale;
+      ctx.beginPath();
+      let anyCol = false;
       for (const col of this.layout.genCols) {
         if (col.x < viewLeft || col.x > viewRight) continue;
-        ctx.beginPath();
         ctx.moveTo(col.x, viewTop);
         ctx.lineTo(col.x, viewBottom);
-        ctx.stroke();
+        anyCol = true;
       }
+      if (anyCol) ctx.stroke();
     }
 
     const activeId = this.selectedId;
@@ -1122,8 +1579,12 @@ export class TreeCanvas {
 
     const isMergedMode = this.layout.mode === 'merged' && !!this.layout.connectionOverlay;
 
-    // 4. Child / Parent-to-Child Connectors (vertical, horizontal rounded, and compass bridge)
+    // 4. Child / Parent-to-Child Connectors (batched base pass + highlighted/special pass)
     const lineWidth = Math.max(1.3, Math.min(2.2, 1.6 / Math.sqrt(Math.max(0.25, cam.scale))));
+    const batchedVertBase = [];
+    const batchedVertAdopted = [];
+    const specialVertEdges = [];
+
     for (const e of this.layout.childEdges) {
       if (e.type === 'compass-bridge') {
         this._drawCompassBridge(ctx, e, T, lineWidth, hasLineageHighlight, activeId, ancSet, descSet);
@@ -1145,69 +1606,72 @@ export class TreeCanvas {
         continue;
       }
 
+      if (isMergedMode) {
+        if (e.waypoints && e.waypoints.length >= 2) {
+          specialVertEdges.push({ e, stroke: T.edgeDim, widthMul: 1 });
+        } else {
+          batchedVertBase.push(e);
+        }
+        continue;
+      }
+
+      if (!hasLineageHighlight) {
+        if (e.waypoints && e.waypoints.length >= 2) {
+          specialVertEdges.push({ e, stroke: T.edge, widthMul: 1 });
+        } else {
+          batchedVertBase.push(e);
+        }
+        continue;
+      }
+
       const parentInAnc = e.parentIds.some(pid => ancSet.has(pid));
       const parentIsActiveOrDesc = e.parentIds.some(pid => pid === activeId || descSet.has(pid));
       const anyChildAnc = e.children.some(c => c.childId === activeId || ancSet.has(c.childId));
       const anyChildDesc = e.children.some(c => descSet.has(c.childId));
 
-      let stroke = isMergedMode ? T.edgeDim : T.edge;
-      let widthMul = 1;
-      if (hasLineageHighlight && !isMergedMode) {
-        if (parentInAnc && anyChildAnc) {
-          stroke = T.edgeHighlightAnc;
-          widthMul = 1.65;
-        } else if (parentIsActiveOrDesc && anyChildDesc) {
-          stroke = T.edgeHighlightDesc;
-          widthMul = 1.65;
-        } else {
-          stroke = T.edgeDim;
-        }
+      if (parentInAnc && anyChildAnc) {
+        specialVertEdges.push({ e, stroke: T.edgeHighlightAnc, widthMul: 1.65 });
+      } else if (parentIsActiveOrDesc && anyChildDesc) {
+        specialVertEdges.push({ e, stroke: T.edgeHighlightDesc, widthMul: 1.65 });
+      } else if (e.waypoints && e.waypoints.length >= 2) {
+        specialVertEdges.push({ e, stroke: T.edgeDim, widthMul: 1 });
+      } else {
+        batchedVertBase.push(e);
       }
+    }
 
-      ctx.strokeStyle = stroke;
-      ctx.lineWidth = lineWidth * widthMul;
+    // Draw all uniform-style vertical bus edges in ONE single stroke call!
+    if (batchedVertBase.length) {
+      ctx.strokeStyle = (hasLineageHighlight || isMergedMode) ? T.edgeDim : T.edge;
+      ctx.lineWidth = lineWidth;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      ctx.setLineDash([]);
-
-      if (e.waypoints && e.waypoints.length >= 2) {
-        const nonBio = e.children.length === 1 && e.children[0].relationship && e.children[0].relationship !== 'biological';
-        if (nonBio) ctx.setLineDash([6, 4]);
-        ctx.beginPath();
-        traceRoundedPolyline(ctx, e.waypoints, 10);
-        ctx.stroke();
-        if (nonBio) ctx.setLineDash([]);
-        continue;
-      }
-
-      const busY = e.busY ?? ((e.topY + e.bottomY) / 2);
-
       ctx.beginPath();
-      ctx.moveTo(e.trunkX, e.topY);
-      ctx.lineTo(e.trunkX, busY);
-
-      if (e.spanMax > e.spanMin) {
-        ctx.moveTo(e.spanMin, busY);
-        ctx.lineTo(e.spanMax, busY);
-      }
-
-      const adoptedDrops = [];
-      for (const c of e.children) {
-        if (c.relationship && c.relationship !== 'biological') {
-          adoptedDrops.push(c);
-        } else {
-          ctx.moveTo(c.x, busY);
-          ctx.lineTo(c.x, c.y);
+      for (const e of batchedVertBase) {
+        const busY = e.busY ?? ((e.topY + e.bottomY) / 2);
+        ctx.moveTo(e.trunkX, e.topY);
+        ctx.lineTo(e.trunkX, busY);
+        if (e.spanMax > e.spanMin) {
+          ctx.moveTo(e.spanMin, busY);
+          ctx.lineTo(e.spanMax, busY);
+        }
+        for (const c of e.children) {
+          if (c.relationship && c.relationship !== 'biological') {
+            batchedVertAdopted.push({ x: c.x, busY, y: c.y });
+          } else {
+            ctx.moveTo(c.x, busY);
+            ctx.lineTo(c.x, c.y);
+          }
         }
       }
       ctx.stroke();
 
-      if (adoptedDrops.length) {
+      if (batchedVertAdopted.length) {
         ctx.save();
         ctx.setLineDash([6, 4]);
         ctx.beginPath();
-        for (const c of adoptedDrops) {
-          ctx.moveTo(c.x, busY);
+        for (const c of batchedVertAdopted) {
+          ctx.moveTo(c.x, c.busY);
           ctx.lineTo(c.x, c.y);
         }
         ctx.stroke();
@@ -1215,7 +1679,58 @@ export class TreeCanvas {
       }
     }
 
-    // 5. Marriage / Partnership Bars (horizontal or vertical)
+    // Draw highlighted / waypoint vertical edges on top
+    if (specialVertEdges.length) {
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (const { e, stroke, widthMul } of specialVertEdges) {
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = lineWidth * widthMul;
+        if (e.waypoints && e.waypoints.length >= 2) {
+          const nonBio = e.children.length === 1 && e.children[0].relationship && e.children[0].relationship !== 'biological';
+          if (nonBio) ctx.setLineDash([6, 4]);
+          ctx.beginPath();
+          traceRoundedPolyline(ctx, e.waypoints, 10);
+          ctx.stroke();
+          if (nonBio) ctx.setLineDash([]);
+          continue;
+        }
+        const busY = e.busY ?? ((e.topY + e.bottomY) / 2);
+        ctx.beginPath();
+        ctx.moveTo(e.trunkX, e.topY);
+        ctx.lineTo(e.trunkX, busY);
+        if (e.spanMax > e.spanMin) {
+          ctx.moveTo(e.spanMin, busY);
+          ctx.lineTo(e.spanMax, busY);
+        }
+        const adoptedDrops = [];
+        for (const c of e.children) {
+          if (c.relationship && c.relationship !== 'biological') {
+            adoptedDrops.push(c);
+          } else {
+            ctx.moveTo(c.x, busY);
+            ctx.lineTo(c.x, c.y);
+          }
+        }
+        ctx.stroke();
+        if (adoptedDrops.length) {
+          ctx.setLineDash([6, 4]);
+          ctx.beginPath();
+          for (const c of adoptedDrops) {
+            ctx.moveTo(c.x, busY);
+            ctx.lineTo(c.x, c.y);
+          }
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+    }
+
+    // 5. Marriage / Partnership Bars (batched straight base bars + special/highlighted bars)
+    const batchedMarriages = [];
+    const specialMarriages = [];
+    const marriagePills = [];
+
     for (const m of this.layout.marriageEdges) {
       if (m.vertical) {
         const minY = Math.min(m.y1, m.y2) - 10;
@@ -1223,20 +1738,13 @@ export class TreeCanvas {
         if (m.x + 30 < viewLeft || m.x - 30 > viewRight || maxY < viewTop || minY > viewBottom) continue;
 
         const isHi = hasLineageHighlight && (isHighlightedPerson(m.p1Id) || isHighlightedPerson(m.p2Id));
-        ctx.save();
-        ctx.strokeStyle = isHi
-          ? ((ancSet.has(m.p1Id) || ancSet.has(m.p2Id)) ? T.edgeHighlightAnc : T.edgeHighlightDesc)
-          : (hasLineageHighlight ? T.edgeDim : T.edgeMarriage);
-        ctx.lineWidth = isHi ? 2.6 : 2.0;
-        if (m.relationType === 'divorced') ctx.setLineDash([4, 3]);
-        ctx.beginPath();
-        ctx.moveTo(m.x, m.y1);
-        ctx.lineTo(m.x, m.y2);
-        ctx.stroke();
-        ctx.restore();
-
+        if (!isHi && m.relationType !== 'divorced') {
+          batchedMarriages.push(m);
+        } else {
+          specialMarriages.push({ m, isHi });
+        }
         if (cam.scale >= 0.52 && (m.marriageYear || m.relationType === 'divorced')) {
-          this._drawMarriageYearPill(ctx, m.x, (m.y1 + m.y2) / 2, m, T);
+          marriagePills.push({ x: m.x, y: (m.y1 + m.y2) / 2, m });
         }
         continue;
       }
@@ -1247,58 +1755,90 @@ export class TreeCanvas {
       if (maxX < viewLeft || minX > viewRight || maxY < viewTop || minY > viewBottom) continue;
 
       const isHi = !isMergedMode && hasLineageHighlight && (isHighlightedPerson(m.p1Id) || isHighlightedPerson(m.p2Id));
-      ctx.save();
-      ctx.strokeStyle = isHi
-        ? ((ancSet.has(m.p1Id) || ancSet.has(m.p2Id)) ? T.edgeHighlightAnc : T.edgeHighlightDesc)
-        : ((hasLineageHighlight || isMergedMode) ? T.edgeDim : T.edgeMarriage);
-      ctx.lineWidth = (isHi ? 2.6 : 2.0);
-      if (m.relationType === 'divorced') {
-        ctx.setLineDash([5, 4]);
-      }
-
-      ctx.beginPath();
-      if (m.arched) {
-        traceRoundedPolyline(ctx, [[m.x1, m.y1], [m.x1, m.archY], [m.x2, m.archY], [m.x2, m.y2]], 9);
-      } else if (m.crossGen) {
-        ctx.moveTo(m.x1, m.y1);
-        const midY = (m.y1 + m.y2) / 2;
-        ctx.bezierCurveTo(m.x1, midY, m.x2, midY, m.x2, m.y2);
-      } else if (m.isLong) {
-        const archY = m.y + CARD_H / 2 + 12;
-        ctx.moveTo(m.x1, m.y);
-        ctx.lineTo(m.x1 + 8, m.y);
-        ctx.lineTo(m.x1 + 8, archY);
-        ctx.lineTo(m.x2 - 8, archY);
-        ctx.lineTo(m.x2 - 8, m.y);
-        ctx.lineTo(m.x2, m.y);
+      if (!isHi && m.relationType !== 'divorced' && !m.arched && !m.crossGen && !m.isLong) {
+        batchedMarriages.push(m);
       } else {
-        ctx.moveTo(m.x1, m.y);
-        ctx.lineTo(m.x2, m.y);
+        specialMarriages.push({ m, isHi });
       }
-      ctx.stroke();
-      ctx.restore();
 
       if (!m.crossGen && !m.isLong && !m.arched && cam.scale >= 0.58 && (m.marriageYear || m.relationType === 'divorced')) {
-        this._drawMarriageYearPill(ctx, (m.x1 + m.x2) / 2, m.y - 12, m, T);
+        marriagePills.push({ x: (m.x1 + m.x2) / 2, y: m.y - 12, m });
       }
     }
 
-    // 5a. Merged-Mode Connection Path Overlays (Blood Ancestor Path + Shortest Path)
+    if (batchedMarriages.length) {
+      ctx.strokeStyle = (hasLineageHighlight || isMergedMode) ? T.edgeDim : T.edgeMarriage;
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      for (const m of batchedMarriages) {
+        if (m.vertical) {
+          ctx.moveTo(m.x, m.y1);
+          ctx.lineTo(m.x, m.y2);
+        } else {
+          ctx.moveTo(m.x1, m.y);
+          ctx.lineTo(m.x2, m.y);
+        }
+      }
+      ctx.stroke();
+    }
+
+    if (specialMarriages.length) {
+      for (const { m, isHi } of specialMarriages) {
+        ctx.strokeStyle = isHi
+          ? ((ancSet.has(m.p1Id) || ancSet.has(m.p2Id)) ? T.edgeHighlightAnc : T.edgeHighlightDesc)
+          : ((hasLineageHighlight || isMergedMode) ? T.edgeDim : T.edgeMarriage);
+        ctx.lineWidth = isHi ? 2.6 : 2.0;
+        const isDiv = m.relationType === 'divorced';
+        if (isDiv) ctx.setLineDash(m.vertical ? [4, 3] : [5, 4]);
+        ctx.beginPath();
+        if (m.vertical) {
+          ctx.moveTo(m.x, m.y1);
+          ctx.lineTo(m.x, m.y2);
+        } else if (m.arched) {
+          traceRoundedPolyline(ctx, [[m.x1, m.y1], [m.x1, m.archY], [m.x2, m.archY], [m.x2, m.y2]], 9);
+        } else if (m.crossGen) {
+          ctx.moveTo(m.x1, m.y1);
+          const midY = (m.y1 + m.y2) / 2;
+          ctx.bezierCurveTo(m.x1, midY, m.x2, midY, m.x2, m.y2);
+        } else if (m.isLong) {
+          const archY = m.y + CARD_H / 2 + 12;
+          ctx.moveTo(m.x1, m.y);
+          ctx.lineTo(m.x1 + 8, m.y);
+          ctx.lineTo(m.x1 + 8, archY);
+          ctx.lineTo(m.x2 - 8, archY);
+          ctx.lineTo(m.x2 - 8, m.y);
+          ctx.lineTo(m.x2, m.y);
+        } else {
+          ctx.moveTo(m.x1, m.y);
+          ctx.lineTo(m.x2, m.y);
+        }
+        ctx.stroke();
+        if (isDiv) ctx.setLineDash([]);
+      }
+    }
+
+    if (marriagePills.length) {
+      for (const mp of marriagePills) {
+        this._drawMarriageYearPill(ctx, mp.x, mp.y, mp.m, T);
+      }
+    }
+
+    // 5a. Merged-Mode Connection Path Overlays
     if (isMergedMode) {
       this._drawConnectionOverlay(ctx, this.layout.connectionOverlay, T, lineWidth);
     }
 
-    // 5b. Subtle directional section labels (world space, e.g. ← Paternal, Maternal →, ↑ Siblings, ↓ Descendants)
+    // 5b. Subtle directional section labels
     if (this.layout.sectionLabels?.length && cam.scale >= 0.22) {
-      ctx.save();
-      ctx.font = '600 11.5px Inter, system-ui, -apple-system, sans-serif';
+      const font = `600 11.5px ${FONT_STACK}`;
+      ctx.font = font;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       for (const lbl of this.layout.sectionLabels) {
         if (lbl.x + 120 < viewLeft || lbl.x - 120 > viewRight || lbl.y + 30 < viewTop || lbl.y - 30 > viewBottom) continue;
         const text = `${lbl.prefix || ''}${t(lbl.i18nKey)}${lbl.suffix || ''}`;
         const palette = T.sectionPills[lbl.tone] || T.sectionPills.neutral;
-        const tw = ctx.measureText(text).width;
+        const tw = this.textCache.measureWidth(ctx, font, text);
         const pw = tw + 18;
         const ph = 22;
         roundRectPath(ctx, lbl.x - pw / 2, lbl.y - ph / 2, pw, ph, 11);
@@ -1310,38 +1850,73 @@ export class TreeCanvas {
         ctx.fillStyle = palette.text;
         ctx.fillText(text, lbl.x, lbl.y + 0.5);
       }
-      ctx.restore();
     }
 
     // 6. Person Cards (culled + LOD!)
     const lod = cam.scale < 0.22 ? 0 : (cam.scale < 0.45 ? 1 : 2);
-    for (const n of this.layout.nodes) {
-      if (n.x + CARD_W / 2 < viewLeft || n.x - CARD_W / 2 > viewRight ||
-          n.y + CARD_H / 2 < viewTop || n.y - CARD_H / 2 > viewBottom) {
-        continue;
+    const sprites = lod === 2 ? this._ensureSprites() : null;
+    const hw = CARD_W / 2;
+    const hh = CARD_H / 2;
+
+    if (lod === 0) {
+      // Ultra-fast LOD 0: ZERO save/restore per card!
+      let curAlpha = 1;
+      for (const n of this.layout.nodes) {
+        if (n.x + hw < viewLeft || n.x - hw > viewRight || n.y + hh < viewTop || n.y - hh > viewBottom) continue;
+        const p = this.graph?.personById.get(n.personId);
+        if (!p) continue;
+        const isSelected = p.id === activeId;
+        const isFocus = p.id === this.focusId;
+        const hasFocusBadge = isMergedMode && typeof n.focusIndex === 'number' && n.focusIndex >= 0;
+        const isActiveLca = isMergedMode && (this.connectLayer === 'both' || this.connectLayer === 'blood') && !!n.isLca;
+        let alpha = 1;
+        if (isMergedMode) {
+          const isKey = hasFocusBadge || isActiveLca ||
+            ((this.connectLayer === 'both' || this.connectLayer === 'shortest') && !!n.onShortestPath) ||
+            ((this.connectLayer === 'both' || this.connectLayer === 'blood') && !!n.onBloodPath);
+          if (!isSelected && !isKey) alpha = 0.72;
+        } else if (hasLineageHighlight && !isSelected && !ancSet.has(p.id) && !descSet.has(p.id) && !this.lineage.immediate.has(p.id)) {
+          alpha = 0.42;
+        }
+        if (alpha !== curAlpha) {
+          ctx.globalAlpha = alpha;
+          curAlpha = alpha;
+        }
+        if (hasFocusBadge) ctx.fillStyle = T.connect.focusPalette[n.focusIndex % T.connect.focusPalette.length];
+        else if (isActiveLca) ctx.fillStyle = T.connect.lcaBorder;
+        else if (isSelected) ctx.fillStyle = T.cardBorderSelected;
+        else if (isFocus) ctx.fillStyle = T.cardBorderFocus;
+        else ctx.fillStyle = p.sex === 'M' ? T.male : (p.sex === 'F' ? T.female : T.other);
+        ctx.fillRect(n.x - hw, n.y - hh, CARD_W, CARD_H);
       }
-      const p = this.graph?.personById.get(n.personId);
-      if (!p) continue;
-      this._drawNode(ctx, n, p, T, lod, hasLineageHighlight);
+      if (curAlpha !== 1) ctx.globalAlpha = 1;
+    } else {
+      for (const n of this.layout.nodes) {
+        if (n.x + hw < viewLeft || n.x - hw > viewRight || n.y + hh < viewTop || n.y - hh > viewBottom) continue;
+        const p = this.graph?.personById.get(n.personId);
+        if (!p) continue;
+        this._drawNode(ctx, n, p, T, lod, hasLineageHighlight, isMergedMode, sprites);
+      }
     }
 
     ctx.restore();
 
-    // 7a. Screen-space subtle horizontal generation labels along left edge (vertical modes)
+    // 7a. Screen-space subtle horizontal generation labels (uses cached insets — ZERO DOM reflow!)
     if (this.showGenGuides && this.layout.genRows?.length && cam.scale >= 0.25 && width >= 640) {
-      const insets = this.getViewportInsets();
+      const insets = this.getViewportInsets(false);
       const minY = insets.genTop + 10;
       const maxY = height - insets.bottom - 14;
+      const font = `600 10.5px ${FONT_STACK}`;
       ctx.save();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.font = '600 10.5px Inter, system-ui, -apple-system, sans-serif';
+      ctx.font = font;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       for (const row of this.layout.genRows) {
         const sy = (row.y - cam.y) * cam.scale + height / 2;
         if (sy < minY || sy > maxY) continue;
         const label = row.gen === 0 ? t('canvas.gen_zero') : (row.gen < 0 ? t('canvas.gen_neg', { n: row.gen }) : t('canvas.gen_pos', { n: row.gen }));
-        const tw = ctx.measureText(label).width;
+        const tw = this.textCache.measureWidth(ctx, font, label);
         roundRectPath(ctx, 10, sy - 10, tw + 12, 20, 6);
         ctx.fillStyle = T.minimapBg;
         ctx.fill();
@@ -1351,22 +1926,23 @@ export class TreeCanvas {
       ctx.restore();
     }
 
-    // 7b. Screen-space subtle vertical generation column pills along top edge (compass & horizontal modes)
+    // 7b. Screen-space subtle vertical generation column pills (uses cached insets — ZERO DOM reflow!)
     if (this.showGenGuides && this.layout.genCols?.length && cam.scale >= 0.25 && width >= 640) {
-      const insets = this.getViewportInsets();
+      const insets = this.getViewportInsets(false);
       const pillY = insets.genTop + 6;
       const minX = insets.left + 10;
       const maxX = width - insets.right - 10;
+      const font = `600 10.5px ${FONT_STACK}`;
       ctx.save();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.font = '600 10.5px Inter, system-ui, -apple-system, sans-serif';
+      ctx.font = font;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       let lastRight = -Infinity;
       for (const col of this.layout.genCols) {
         const sx = (col.x - cam.x) * cam.scale + width / 2;
         const label = col.gen === 0 ? t('canvas.gen_zero') : (col.gen < 0 ? t('canvas.gen_neg', { n: col.gen }) : t('canvas.gen_pos', { n: col.gen }));
-        const tw = ctx.measureText(label).width;
+        const tw = this.textCache.measureWidth(ctx, font, label);
         const pw = tw + 14;
         if (sx - pw / 2 < minX || sx + pw / 2 > maxX) continue;
         if (sx - pw / 2 < lastRight + 8) continue;
@@ -1406,18 +1982,17 @@ export class TreeCanvas {
       }
     }
 
-    ctx.save();
     ctx.strokeStyle = stroke;
     ctx.lineWidth = lineWidth * widthMul;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    ctx.setLineDash([]);
 
     const busX = e.busX ?? ((e.gutterMinX + e.gutterMaxX) / 2);
 
     if (e.children.length === 1) {
       const c = e.children[0];
-      if (c.relationship && c.relationship !== 'biological') ctx.setLineDash([6, 4]);
+      const nonBio = c.relationship && c.relationship !== 'biological';
+      if (nonBio) ctx.setLineDash([6, 4]);
       ctx.beginPath();
       if (Math.abs(e.trunkY - c.y) < 1) {
         ctx.moveTo(e.trunkX, e.trunkY);
@@ -1431,11 +2006,10 @@ export class TreeCanvas {
         ], 9);
       }
       ctx.stroke();
-      ctx.restore();
+      if (nonBio) ctx.setLineDash([]);
       return;
     }
 
-    // Multiple children: trunk to busX, vertical bus across [spanMinY, spanMaxY], smooth arms to each child
     ctx.beginPath();
     ctx.moveTo(e.trunkX, e.trunkY);
     ctx.lineTo(busX, e.trunkY);
@@ -1464,8 +2038,8 @@ export class TreeCanvas {
         ctx.lineTo(c.x, c.y);
       }
       ctx.stroke();
+      ctx.setLineDash([]);
     }
-    ctx.restore();
   }
 
   _drawCompassBridge(ctx, e, T, lineWidth, hasLineageHighlight, activeId, ancSet, descSet) {
@@ -1483,7 +2057,6 @@ export class TreeCanvas {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    // 1. Parents horizontal bridge (Father West <-> Mother East at y = bridgeY)
     if (e.westEdgeX !== null || e.eastEdgeX !== null) {
       ctx.strokeStyle = strokeMain;
       ctx.lineWidth = lwMain;
@@ -1520,7 +2093,6 @@ export class TreeCanvas {
       ctx.stroke();
     }
 
-    // 2. Drop DOWN from (focusX, bridgeY) into Focus card top edge
     const focusDropHi = hasLineageHighlight && (parentInAnc && focusIsAncOrSel);
     ctx.strokeStyle = focusDropHi ? T.edgeHighlightAnc : (hasLineageHighlight ? T.edgeDim : T.edge);
     ctx.lineWidth = lineWidth * (focusDropHi ? 1.65 : 1.05);
@@ -1530,7 +2102,6 @@ export class TreeCanvas {
     ctx.lineTo(e.focusX, e.focusTopY);
     ctx.stroke();
 
-    // 3. Stem UP from (focusX, bridgeY) to sibling bus and up into each sibling's bottom edge
     if (e.siblings.length) {
       const sibHi = hasLineageHighlight && (anySibSel || (parentInAnc && e.siblings.some(s => ancSet.has(s.childId))));
       ctx.strokeStyle = sibHi ? T.edgeHighlightAnc : (hasLineageHighlight ? T.edgeDim : T.edge);
@@ -1572,7 +2143,6 @@ export class TreeCanvas {
       }
     }
 
-    // 4. Optional marriage year / divorced pill centered on the parents bridge
     if (e.westEdgeX !== null && e.eastEdgeX !== null && this.cam.scale >= 0.48 && (e.marriageYear || e.relationType === 'divorced')) {
       this._drawMarriageYearPill(ctx, e.focusX, e.bridgeY, e, T);
     }
@@ -1581,44 +2151,142 @@ export class TreeCanvas {
   }
 
   // =========================================================================
-  // FAN CHART SUNBURST RENDERER (240° CONCENTRIC ANCESTOR CHART)
+  // FAN CHART SUNBURST RENDERER (Cached high-res static surface + crisp vector overlays!)
   // =========================================================================
-  _renderFan(ctx, T) {
+  _ensureFanCache(T) {
+    const fan = this.layout?.fan;
+    if (!fan || !this.graph) return null;
+    const b = this.layout.bounds;
+    const pad = 48;
+    const minX = Math.floor(b.minX - pad);
+    const minY = Math.floor(b.minY - pad);
+    const worldW = Math.ceil((b.maxX + pad) - minX);
+    const worldH = Math.ceil((b.maxY + pad) - minY);
+    // Keep texture crisp while minimizing GPU memory bandwidth
+    const maxDim = 2048;
+    const bakeScale = Math.min(1.5, Math.max(1.0, this.dpr * 0.85), maxDim / Math.max(worldW, worldH, 1));
+    const key = `${this.themeName}|${this.selectedId || ''}|${this.focusId || ''}|${Math.round(bakeScale * 100)}|${worldW}x${worldH}`;
+
+    if (!this._fanCacheDirty && this._fanCacheCanvas && this._fanCacheKey === key) {
+      return this._fanCacheMeta;
+    }
+
+    const pixW = Math.max(1, Math.ceil(worldW * bakeScale));
+    const pixH = Math.max(1, Math.ceil(worldH * bakeScale));
+    if (!this._fanCacheCanvas) {
+      this._fanCacheCanvas = createOffscreenCanvas(pixW, pixH);
+    } else {
+      this._fanCacheCanvas.width = pixW;
+      this._fanCacheCanvas.height = pixH;
+    }
+    const fctx = this._fanCacheCanvas.getContext('2d');
+    fctx.setTransform(bakeScale, 0, 0, bakeScale, -minX * bakeScale, -minY * bakeScale);
+    this._renderFanVector(fctx, T, -Infinity, Infinity, -Infinity, Infinity, { forCache: true, renderScale: 1.0 });
+
+    this._fanCacheKey = key;
+    this._fanCacheDirty = false;
+    this._fanCacheMeta = { canvas: this._fanCacheCanvas, minX, minY, worldW, worldH, bakeScale };
+    return this._fanCacheMeta;
+  }
+
+  _renderFan(ctx, T, viewLeft, viewRight, viewTop, viewBottom) {
+    const fan = this.layout?.fan;
+    if (!fan || !this.graph) return;
+    const scale = this.cam.scale;
+
+    // When zoomed WAY in (scale > 1.35), only ~15-25 wedges are visible so live vector is both ultra-fast & infinite-res!
+    if (scale > 1.35) {
+      this._renderFanVector(ctx, T, viewLeft, viewRight, viewTop, viewBottom, { forCache: false, renderScale: scale });
+      return;
+    }
+
+    // Standard zoom (fit..135%): 1 viewport-clipped GPU drawImage of the pre-baked Fan chart + live hover overlay!
+    const meta = this._ensureFanCache(T);
+    if (!meta) return;
+    const ix0 = Math.max(meta.minX, viewLeft);
+    const iy0 = Math.max(meta.minY, viewTop);
+    const ix1 = Math.min(meta.minX + meta.worldW, viewRight);
+    const iy1 = Math.min(meta.minY + meta.worldH, viewBottom);
+    if (ix1 > ix0 && iy1 > iy0) {
+      const sx = (ix0 - meta.minX) * meta.bakeScale;
+      const sy = (iy0 - meta.minY) * meta.bakeScale;
+      const sw = (ix1 - ix0) * meta.bakeScale;
+      const sh = (iy1 - iy0) * meta.bakeScale;
+      ctx.drawImage(meta.canvas, sx, sy, sw, sh, ix0, iy0, ix1 - ix0, iy1 - iy0);
+    }
+
+    // Draw crisp live hover outline on top of the cached Fan (0.02 ms!)
+    const hov = this.hoveredNode;
+    if (hov) {
+      const FT = T.fan;
+      if (hov.isFanCenter) {
+        ctx.beginPath();
+        ctx.arc(0, 0, fan.centerRadius, 0, Math.PI * 2);
+        ctx.strokeStyle = FT.hoverStroke;
+        ctx.lineWidth = 2.8;
+        ctx.stroke();
+      } else if (hov.rOut > 0 && hov.personId) {
+        ctx.beginPath();
+        ctx.arc(0, 0, hov.rOut, hov.a0, hov.a1);
+        ctx.arc(0, 0, hov.rIn, hov.a1, hov.a0, true);
+        ctx.closePath();
+        ctx.fillStyle = this.themeName === 'dark' ? 'rgba(255, 255, 255, 0.06)' : 'rgba(47, 111, 109, 0.07)';
+        ctx.fill();
+        ctx.strokeStyle = FT.hoverStroke;
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+      }
+    }
+  }
+
+  _renderFanVector(ctx, T, viewLeft, viewRight, viewTop, viewBottom, { forCache = false, renderScale = 1 } = {}) {
     const fan = this.layout?.fan;
     if (!fan || !this.graph) return;
     const FT = T.fan;
-    const scale = this.cam.scale;
+    const scale = renderScale;
     const activeId = this.selectedId;
     const hasLineageHighlight = !!activeId;
     const ancSet = this.lineage.ancestors;
     const descSet = this.lineage.descendants;
+    const sprites = this._ensureSprites();
 
-    // 1. Draw subtle outer halo behind the fan arch
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(0, 0, fan.maxR + 4, fan.startAngle, fan.endAngle);
-    ctx.arc(0, 0, fan.centerRadius + 2, fan.endAngle, fan.startAngle, true);
-    ctx.closePath();
-    ctx.shadowColor = T.cardShadow;
-    ctx.shadowBlur = 20;
-    ctx.fillStyle = this.themeName === 'dark' ? 'rgba(20, 23, 28, 0.4)' : 'rgba(255, 253, 249, 0.45)';
-    ctx.fill();
-    ctx.restore();
+    // 1. Soft layered outer halo behind the fan arch (ZERO Gaussian shadowBlur!)
+    const drawArchRing = (rOut, rIn, fill) => {
+      ctx.beginPath();
+      ctx.arc(0, 0, rOut, fan.startAngle, fan.endAngle);
+      ctx.arc(0, 0, rIn, fan.endAngle, fan.startAngle, true);
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+    };
+    drawArchRing(fan.maxR + 12, fan.centerRadius + 2, T.fanHaloOuter);
+    drawArchRing(fan.maxR + 7, fan.centerRadius + 2, T.fanHaloInner);
+    drawArchRing(fan.maxR + 3, fan.centerRadius + 2, this.themeName === 'dark' ? 'rgba(20, 23, 28, 0.42)' : 'rgba(255, 253, 249, 0.48)');
 
-    // 2. Draw all ring wedges (outer-to-inner or inner-to-outer; inner-to-outer looks crisp!)
+    // 2. Draw all visible ring wedges (batch empty wedges into ONE fill+stroke!)
+    const emptyWedges = [];
     const highlightedOverlays = [];
+    const strokeLw = Math.max(0.8, 1.0 / Math.sqrt(Math.max(0.3, scale)));
+
     for (const ring of fan.rings) {
       const g = ring.gen;
       const isOdd = g % 2 === 1;
 
       for (const w of ring.wedges) {
+        if (w._maxX < viewLeft || w._minX > viewRight || w._maxY < viewTop || w._minY > viewBottom) {
+          continue;
+        }
         const p = w.personId ? this.graph.personById.get(w.personId) : null;
-        const isSelected = p && p.id === activeId;
-        const isHovered = this.hoveredNode && (this.hoveredNode.key === w.key || (p && this.hoveredNode.personId === p.id));
-        const isInLineage = p && (isSelected || ancSet.has(p.id) || descSet.has(p.id));
-        const isDimmed = hasLineageHighlight && p && !isInLineage && !isHovered;
+        if (!p) {
+          emptyWedges.push(w);
+          continue;
+        }
 
-        ctx.save();
+        const isSelected = p.id === activeId;
+        const isHovered = !forCache && this.hoveredNode && (this.hoveredNode.key === w.key || this.hoveredNode.personId === p.id);
+        const isInLineage = isSelected || ancSet.has(p.id) || descSet.has(p.id);
+        const isDimmed = hasLineageHighlight && !isInLineage && !isHovered;
+
         if (isDimmed) ctx.globalAlpha = 0.36;
 
         ctx.beginPath();
@@ -1626,62 +2294,74 @@ export class TreeCanvas {
         ctx.arc(0, 0, w.rIn, w.a1, w.a0, true);
         ctx.closePath();
 
-        if (!p) {
-          ctx.fillStyle = FT.emptyFill;
-          ctx.fill();
-          ctx.strokeStyle = FT.emptyStroke;
-          ctx.lineWidth = Math.max(0.75, 0.9 / Math.sqrt(Math.max(0.3, scale)));
-          ctx.stroke();
-          ctx.restore();
-          continue;
-        }
-
-        const qStyle = FT.quadrants[w.quadrant] || FT.quadrants[0];
-        let fill;
-        let stroke;
+        let fillColor, strokeColor;
         if (isSelected) {
-          fill = FT.selectedFill;
-          stroke = FT.selectedStroke;
+          fillColor = FT.selectedFill;
+          strokeColor = FT.selectedStroke;
         } else if (isHovered) {
-          fill = FT.hoverFill;
-          stroke = FT.hoverStroke;
+          fillColor = FT.hoverFill;
+          strokeColor = FT.hoverStroke;
         } else if (g === 1) {
-          fill = FT.gen1[w.slot] || qStyle.even;
-          stroke = FT.gen1Stroke[w.slot] || qStyle.stroke;
+          fillColor = FT.gen1[w.slot === 0 ? 0 : 1];
+          strokeColor = FT.gen1Stroke[w.slot === 0 ? 0 : 1];
         } else {
-          fill = isOdd ? qStyle.odd : qStyle.even;
-          stroke = qStyle.stroke;
+          const q = FT.quadrants[w.quadrant] || FT.quadrants[0];
+          fillColor = isOdd ? q.odd : q.even;
+          strokeColor = q.stroke;
         }
 
-        ctx.fillStyle = fill;
+        ctx.fillStyle = fillColor;
         ctx.fill();
-        ctx.strokeStyle = stroke;
-        ctx.lineWidth = isSelected ? 2.4 : (isHovered ? 2.0 : 1.0);
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = strokeLw;
         ctx.stroke();
 
-        // Subtle outer accent rim on outermost ring or gen 2 quadrant boundaries
-        if (g === 2) {
-          ctx.beginPath();
-          ctx.arc(0, 0, w.rIn + 2.5, w.a0 + 0.006, w.a1 - 0.006);
-          ctx.strokeStyle = qStyle.accent;
-          ctx.lineWidth = 3;
-          ctx.stroke();
-        }
+        this._drawFanWedgeContent(ctx, w, p, T, scale);
+
+        if (isDimmed) ctx.globalAlpha = 1;
 
         if (isSelected || isHovered) {
-          highlightedOverlays.push({ w, isSelected, isHovered });
+          highlightedOverlays.push({ w, isSelected });
         }
-
-        // Draw wedge contents (portrait + crisp tangential/radial typography)
-        this._drawFanWedgeContent(ctx, w, p, T, scale);
-        ctx.restore();
       }
     }
 
-    // 2b. Re-stroke hovered / selected wedges cleanly on top so their border is never obscured by neighbors
-    for (const ov of highlightedOverlays) {
-      const { w, isSelected } = ov;
-      ctx.save();
+    // Batched empty wedges (ONE fill + ONE stroke instead of 50+ separate path calls!)
+    if (emptyWedges.length) {
+      ctx.beginPath();
+      for (const w of emptyWedges) {
+        ctx.moveTo(Math.cos(w.a0) * w.rOut, Math.sin(w.a0) * w.rOut);
+        ctx.arc(0, 0, w.rOut, w.a0, w.a1);
+        ctx.arc(0, 0, w.rIn, w.a1, w.a0, true);
+        ctx.closePath();
+      }
+      ctx.fillStyle = FT.emptyFill;
+      ctx.fill();
+      ctx.strokeStyle = FT.emptyStroke;
+      ctx.lineWidth = Math.max(0.75, 0.9 / Math.sqrt(Math.max(0.3, scale)));
+      ctx.stroke();
+    }
+
+    // 2b. Crisp radial quadrant divider lines
+    ctx.strokeStyle = FT.divider;
+    ctx.lineWidth = 1.6 / Math.sqrt(Math.max(0.35, scale));
+    const midAngle = -Math.PI / 2;
+    const q1Angle = fan.startAngle + fan.sweep * 0.25;
+    const q3Angle = fan.startAngle + fan.sweep * 0.75;
+    const r2Start = fan.rings.length >= 2 ? fan.rings[1].rIn : fan.centerRadius;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(midAngle) * fan.centerRadius, Math.sin(midAngle) * fan.centerRadius);
+    ctx.lineTo(Math.cos(midAngle) * fan.maxR, Math.sin(midAngle) * fan.maxR);
+    if (fan.rings.length >= 2) {
+      for (const qa of [q1Angle, q3Angle]) {
+        ctx.moveTo(Math.cos(qa) * r2Start, Math.sin(qa) * r2Start);
+        ctx.lineTo(Math.cos(qa) * fan.maxR, Math.sin(qa) * fan.maxR);
+      }
+    }
+    ctx.stroke();
+
+    // 2c. Crisp highlight outlines on top of hovered/selected wedges
+    for (const { w, isSelected } of highlightedOverlays) {
       ctx.beginPath();
       ctx.arc(0, 0, w.rOut, w.a0, w.a1);
       ctx.arc(0, 0, w.rIn, w.a1, w.a0, true);
@@ -1689,41 +2369,40 @@ export class TreeCanvas {
       ctx.strokeStyle = isSelected ? FT.selectedStroke : FT.hoverStroke;
       ctx.lineWidth = isSelected ? 2.8 : 2.2;
       ctx.stroke();
-      ctx.restore();
     }
 
-    // 3. Draw subtle rim generation labels (Gen 1 .. Gen N) & Paternal/Maternal archival captions
-    if (scale >= 0.24) {
-      ctx.save();
-      const labelAngleR = fan.endAngle + 0.032;
-      const labelAngleL = fan.startAngle - 0.032;
-      ctx.font = '600 10px Inter, system-ui, -apple-system, sans-serif';
+    // 3. Subtle generation labels along bottom radial wings + Paternal/Maternal side captions
+    if (scale >= 0.22) {
+      const genFont = `600 10px ${FONT_STACK}`;
+      ctx.font = genFont;
       ctx.fillStyle = T.genText;
+      ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-
       for (const ring of fan.rings) {
-        const lbl = t('canvas.fan_gen', { n: ring.gen });
-        // Right rim
+        const lbl = t('canvas.gen_neg', { n: -ring.gen });
+        const rMid = (ring.rIn + ring.rOut) / 2;
         ctx.save();
-        ctx.translate(Math.cos(labelAngleR) * ring.midR, Math.sin(labelAngleR) * ring.midR);
-        ctx.rotate(labelAngleR);
-        ctx.textAlign = 'center';
+        ctx.translate(Math.cos(fan.startAngle) * rMid, Math.sin(fan.startAngle) * rMid);
+        ctx.rotate(fan.startAngle + Math.PI);
+        ctx.fillText(lbl, 0, -12);
+        ctx.restore();
+
+        ctx.save();
+        ctx.translate(Math.cos(fan.endAngle) * rMid, Math.sin(fan.endAngle) * rMid);
+        ctx.rotate(fan.endAngle);
         ctx.fillText(lbl, 0, 12);
         ctx.restore();
       }
 
-      // Subtle side indicators tucked cleanly under bottom-left and bottom-right wings
       const sideR = Math.min(fan.maxR * 0.62, 340);
       const patAngle = fan.startAngle - 0.22;
       const matAngle = fan.endAngle + 0.22;
-      const patPill = T.sectionPills.paternal;
-      const matPill = T.sectionPills.maternal;
+      const capFont = `600 11.5px ${FONT_STACK}`;
 
       const drawCaption = (text, angle, palette) => {
         const cx = Math.cos(angle) * sideR;
         const cy = Math.sin(angle) * sideR;
-        ctx.font = '600 11.5px Inter, system-ui, -apple-system, sans-serif';
-        const tw = ctx.measureText(text).width;
+        const tw = this.textCache.measureWidth(ctx, capFont, text);
         const pw = tw + 18;
         roundRectPath(ctx, cx - pw / 2, cy - 11, pw, 22, 11);
         ctx.fillStyle = palette.bg;
@@ -1732,84 +2411,79 @@ export class TreeCanvas {
         ctx.lineWidth = 1;
         ctx.stroke();
         ctx.fillStyle = palette.text;
+        ctx.font = capFont;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(text, cx, cy + 0.5);
       };
 
-      drawCaption(`← ${t('canvas.paternal')}`, patAngle, patPill);
-      drawCaption(`${t('canvas.maternal')} →`, matAngle, matPill);
-      ctx.restore();
+      drawCaption(`← ${t('canvas.paternal')}`, patAngle, T.sectionPills.paternal);
+      drawCaption(`${t('canvas.maternal')} →`, matAngle, T.sectionPills.maternal);
     }
 
-    // 4. Center Focus Medallion (Gen 0)
+    // 4. Center Focus Medallion (Gen 0) with pre-rendered circular shadow sprite (ZERO shadowBlur!)
     const fp = this.graph.personById.get(fan.centerNode.personId);
     if (fp) {
       const isSelected = fp.id === activeId;
-      const isHovered = this.hoveredNode?.isFanCenter;
+      const isHovered = !forCache && this.hoveredNode?.isFanCenter;
       const R = fan.centerRadius;
 
-      ctx.save();
-      ctx.shadowColor = T.cardShadow;
-      ctx.shadowBlur = isSelected || isHovered ? 20 : 12;
-      ctx.shadowOffsetY = 3;
+      const ms = (isSelected || isHovered) ? sprites.fanCenterHover : sprites.fanCenterNormal;
+      ctx.drawImage(ms.canvas, -ms.half, -ms.half, ms.size, ms.size);
+
       ctx.beginPath();
       ctx.arc(0, 0, R, 0, Math.PI * 2);
       ctx.fillStyle = isSelected ? FT.selectedFill : FT.centerBg;
       ctx.fill();
-      ctx.shadowColor = 'transparent';
-      ctx.shadowBlur = 0;
-      ctx.shadowOffsetY = 0;
-
       ctx.strokeStyle = isSelected ? FT.selectedStroke : (isHovered ? FT.hoverStroke : FT.centerRing);
       ctx.lineWidth = isSelected ? 3.2 : 2.6;
       ctx.stroke();
 
-      // Inner delicate ring
       ctx.beginPath();
       ctx.arc(0, 0, R - 4.5, 0, Math.PI * 2);
       ctx.strokeStyle = T.cardBorder;
       ctx.lineWidth = 0.8;
       ctx.stroke();
 
-      // Upright Focus Portrait Circle
-      const pR = 31;
-      const pY = -17;
-      this._drawPortraitCircle(ctx, fp, 0, pY, pR, T, isSelected ? FT.selectedStroke : FT.centerRing, 1.8);
+      this._drawPortraitCircle(ctx, fp, 0, -17, 31, T, isSelected ? FT.selectedStroke : FT.centerRing, 1.8);
 
-      // Focus Name & Lifespan centered neatly inside lower medallion
+      const ps = this._getPersonStrings(fp);
+      const nameFont1 = `700 12.5px ${FONT_STACK}`;
+      const nameLines = this.textCache.wrapTwoLines(ctx, nameFont1, fp.display_name, R * 1.52);
+      const life = ps.compactLife || ps.life;
+
       ctx.fillStyle = T.textPrimary;
-      ctx.font = '700 12.5px Inter, system-ui, -apple-system, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      const nameLines = wrapTwoLines(ctx, fp.display_name, R * 1.52);
       if (nameLines.length === 1) {
+        ctx.font = nameFont1;
         ctx.fillText(nameLines[0], 0, 29);
-        const life = compactLifespan(fp) || lifespanText(fp);
         if (life) {
+          const lifeFont = `500 10.5px ${FONT_STACK}`;
           ctx.fillStyle = T.textSecondary;
-          ctx.font = '500 10.5px Inter, system-ui, -apple-system, sans-serif';
-          ctx.fillText(truncateText(ctx, life, R * 1.3), 0, 46);
+          ctx.font = lifeFont;
+          ctx.fillText(this.textCache.truncate(ctx, lifeFont, life, R * 1.3), 0, 46);
         }
       } else {
-        ctx.font = '700 11.5px Inter, system-ui, -apple-system, sans-serif';
+        const nameFont2 = `700 11.5px ${FONT_STACK}`;
+        ctx.font = nameFont2;
         ctx.fillText(nameLines[0], 0, 25);
         ctx.fillText(nameLines[1], 0, 38);
-        const life = compactLifespan(fp) || lifespanText(fp);
         if (life) {
+          const lifeFont = `500 9.8px ${FONT_STACK}`;
           ctx.fillStyle = T.textSecondary;
-          ctx.font = '500 9.8px Inter, system-ui, -apple-system, sans-serif';
-          ctx.fillText(truncateText(ctx, life, R * 1.2), 0, 53);
+          ctx.font = lifeFont;
+          ctx.fillText(this.textCache.truncate(ctx, lifeFont, life, R * 1.2), 0, 53);
         }
       }
-      ctx.restore();
     }
   }
 
   _drawFanWedgeContent(ctx, w, p, T, scale) {
     const g = w.ring;
+    const ps = this._getPersonStrings(p);
+
     if (w.textMode === 'tangential') {
-      // Gen 1-3: upright portraits in Gen 1 & 2, right-side-up tangential text
       const hasPortrait = w.portraitR > 0 && scale >= 0.22;
       if (hasPortrait) {
         const pr = w.portraitR;
@@ -1822,13 +2496,11 @@ export class TreeCanvas {
 
       if (scale < 0.18) return;
 
-      // Normalize tangential rotation so text is NEVER upside down (-π/2 < rot <= π/2)
       let rot = w.midA + Math.PI / 2;
       while (rot > Math.PI) rot -= Math.PI * 2;
       while (rot < -Math.PI) rot += Math.PI * 2;
-      let flipped = false;
-      if (rot > Math.PI / 2) { rot -= Math.PI; flipped = true; }
-      else if (rot < -Math.PI / 2) { rot += Math.PI; flipped = true; }
+      if (rot > Math.PI / 2) rot -= Math.PI;
+      else if (rot < -Math.PI / 2) rot += Math.PI;
 
       const textR = hasPortrait ? (w.rIn + w.portraitR * 2 + 31) : w.midR;
       const chordW = 2 * textR * Math.sin((w.a1 - w.a0) / 2);
@@ -1842,36 +2514,37 @@ export class TreeCanvas {
 
       const nameSize = g === 1 ? 13 : (g === 2 ? 12 : 11);
       const lifeSize = g === 1 ? 10.5 : (g === 2 ? 10 : 9.5);
-      const life = compactLifespan(p) || lifespanText(p);
+      const nameFont = `650 ${nameSize}px ${FONT_STACK}`;
+      const lifeFont = `500 ${lifeSize}px ${FONT_STACK}`;
+      const life = ps.compactLife || ps.life;
 
-      ctx.font = `650 ${nameSize}px Inter, system-ui, -apple-system, sans-serif`;
-      const lines = g <= 2 ? wrapTwoLines(ctx, p.display_name, maxW) : wrapTwoLines(ctx, p.display_name, maxW);
+      const lines = this.textCache.wrapTwoLines(ctx, nameFont, p.display_name, maxW);
+      ctx.font = nameFont;
+      ctx.fillStyle = T.textPrimary;
 
       if (lines.length === 1) {
-        ctx.fillStyle = T.textPrimary;
         ctx.fillText(lines[0], 0, life ? -6 : 0);
         if (life) {
           ctx.fillStyle = T.textSecondary;
-          ctx.font = `500 ${lifeSize}px Inter, system-ui, -apple-system, sans-serif`;
-          ctx.fillText(truncateText(ctx, life, maxW), 0, 9);
+          ctx.font = lifeFont;
+          ctx.fillText(this.textCache.truncate(ctx, lifeFont, life, maxW), 0, 9);
         }
       } else {
-        ctx.fillStyle = T.textPrimary;
         const lh = nameSize + 1.5;
         const topOff = life ? -lh * 0.72 : -lh * 0.45;
         ctx.fillText(lines[0], 0, topOff);
         ctx.fillText(lines[1], 0, topOff + lh);
         if (life) {
           ctx.fillStyle = T.textSecondary;
-          ctx.font = `500 ${lifeSize}px Inter, system-ui, -apple-system, sans-serif`;
-          ctx.fillText(truncateText(ctx, life, maxW), 0, topOff + lh * 2 + 1);
+          ctx.font = lifeFont;
+          ctx.fillText(this.textCache.truncate(ctx, lifeFont, life, maxW), 0, topOff + lh * 2 + 1);
         }
       }
       ctx.restore();
       return;
     }
 
-    // Gen 4-7: crisp RADIAL typography (always right-side-up on left and right halves!)
+    // Gen 4-7: crisp RADIAL typography
     if (g >= 6 && scale < 0.28) return;
     if (g >= 4 && scale < 0.20) return;
 
@@ -1884,34 +2557,36 @@ export class TreeCanvas {
     ctx.textBaseline = 'middle';
     const anchorX = isLeftHalf ? -(w.rIn + 9) : (w.rIn + 9);
 
-    const life = compactLifespan(p);
+    const life = ps.compactLife;
     if (g === 4 || g === 5) {
-      const nameSize = g === 4 ? 11.2 : 10.4;
-      const lifeSize = g === 4 ? 9.5 : 8.8;
+      const nameFont = g === 4 ? `600 11.2px ${FONT_STACK}` : `600 10.4px ${FONT_STACK}`;
+      const lifeFont = g === 4 ? `500 9.5px ${FONT_STACK}` : `500 8.8px ${FONT_STACK}`;
       ctx.fillStyle = T.textPrimary;
-      ctx.font = `600 ${nameSize}px Inter, system-ui, -apple-system, sans-serif`;
-      ctx.fillText(truncateText(ctx, p.display_name, radialLen), anchorX, life ? -5.8 : 0);
+      ctx.font = nameFont;
+      ctx.fillText(this.textCache.truncate(ctx, nameFont, p.display_name, radialLen), anchorX, life ? -5.8 : 0);
       if (life) {
         ctx.fillStyle = T.textSecondary;
-        ctx.font = `500 ${lifeSize}px Inter, system-ui, -apple-system, sans-serif`;
-        ctx.fillText(truncateText(ctx, life, radialLen), anchorX, 6.2);
+        ctx.font = lifeFont;
+        ctx.fillText(this.textCache.truncate(ctx, lifeFont, life, radialLen), anchorX, 6.2);
       }
     } else if (g === 6) {
+      const nameFont = `600 9.6px ${FONT_STACK}`;
       ctx.fillStyle = T.textPrimary;
-      ctx.font = '600 9.6px Inter, system-ui, -apple-system, sans-serif';
+      ctx.font = nameFont;
       const showLife = life && scale >= 0.36;
-      ctx.fillText(truncateText(ctx, p.display_name, radialLen), anchorX, showLife ? -4.8 : 0);
+      ctx.fillText(this.textCache.truncate(ctx, nameFont, p.display_name, radialLen), anchorX, showLife ? -4.8 : 0);
       if (showLife) {
+        const lifeFont = `500 8.2px ${FONT_STACK}`;
         ctx.fillStyle = T.textSecondary;
-        ctx.font = '500 8.2px Inter, system-ui, -apple-system, sans-serif';
-        ctx.fillText(truncateText(ctx, life, radialLen), anchorX, 5.2);
+        ctx.font = lifeFont;
+        ctx.fillText(this.textCache.truncate(ctx, lifeFont, life, radialLen), anchorX, 5.2);
       }
     } else {
-      // Gen 7 (128 wedges): crisp single-line Name (+ birth year if room)
+      const nameFont = `600 8.8px ${FONT_STACK}`;
       const label = (life && scale >= 0.55) ? `${p.display_name} (${p.birth_year || p.death_year || ''})` : p.display_name;
       ctx.fillStyle = T.textPrimary;
-      ctx.font = '600 8.8px Inter, system-ui, -apple-system, sans-serif';
-      ctx.fillText(truncateText(ctx, label, radialLen), anchorX, 0);
+      ctx.font = nameFont;
+      ctx.fillText(this.textCache.truncate(ctx, nameFont, label, radialLen), anchorX, 0);
     }
     ctx.restore();
   }
@@ -1929,10 +2604,10 @@ export class TreeCanvas {
     let target = total * 0.5;
     for (let i = 0; i < lens.length; i++) {
       if (target <= lens[i] || i === lens.length - 1) {
-        const t = lens[i] > 0 ? target / lens[i] : 0;
+        const ratio = lens[i] > 0 ? target / lens[i] : 0;
         return [
-          pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t,
-          pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t,
+          pts[i][0] + (pts[i + 1][0] - pts[i][0]) * ratio,
+          pts[i][1] + (pts[i + 1][1] - pts[i][1]) * ratio,
         ];
       }
       target -= lens[i];
@@ -1951,61 +2626,96 @@ export class TreeCanvas {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    // 1. Direct Blood Ancestor path segments
     if (showBlood && ov.bloodSegments?.length) {
+      let hasSec = false;
+      ctx.beginPath();
       for (const seg of ov.bloodSegments) {
         if (seg.isClosest) continue;
-        ctx.save();
+        traceRoundedPolyline(ctx, seg.pts, 10);
+        hasSec = true;
+      }
+      if (hasSec) {
         ctx.strokeStyle = CT.bloodSecondary;
         ctx.lineWidth = baseLw * 0.72;
         ctx.setLineDash([7, 5]);
-        ctx.beginPath();
-        traceRoundedPolyline(ctx, seg.pts, 10);
         ctx.stroke();
-        ctx.restore();
+        ctx.setLineDash([]);
       }
+
+      // Batch closest blood segments by dual vs single (2 path strokes instead of 2*N!)
+      const bloodDual = [];
+      const bloodSingle = [];
       for (const seg of ov.bloodSegments) {
         if (!seg.isClosest) continue;
-        const isDual = seg.alsoShortest && showShortest;
-        ctx.save();
-        ctx.strokeStyle = CT.bloodGlow;
-        ctx.lineWidth = isDual ? baseLw * 3.0 : baseLw * 2.5;
+        if (seg.alsoShortest && showShortest) bloodDual.push(seg);
+        else bloodSingle.push(seg);
+      }
+      if (bloodSingle.length) {
         ctx.beginPath();
-        traceRoundedPolyline(ctx, seg.pts, 10);
+        for (const seg of bloodSingle) traceRoundedPolyline(ctx, seg.pts, 10);
+        ctx.strokeStyle = CT.bloodGlow;
+        ctx.lineWidth = baseLw * 2.5;
         ctx.stroke();
         ctx.strokeStyle = CT.blood;
-        ctx.lineWidth = isDual ? baseLw * 1.65 : baseLw * 1.05;
-        ctx.beginPath();
-        traceRoundedPolyline(ctx, seg.pts, 10);
+        ctx.lineWidth = baseLw * 1.05;
         ctx.stroke();
-        ctx.restore();
+      }
+      if (bloodDual.length) {
+        ctx.beginPath();
+        for (const seg of bloodDual) traceRoundedPolyline(ctx, seg.pts, 10);
+        ctx.strokeStyle = CT.bloodGlow;
+        ctx.lineWidth = baseLw * 3.0;
+        ctx.stroke();
+        ctx.strokeStyle = CT.blood;
+        ctx.lineWidth = baseLw * 1.65;
+        ctx.stroke();
       }
     }
 
-    // 2. Shortest Path segments (warm amber/gold; slim inner ribbon when dual-stroked on top of blood path!)
     if (showShortest && ov.shortestSegments?.length) {
+      const shortNonDualPrimary = [];
+      const shortNonDualSec = [];
+      const shortDual = [];
       for (const seg of ov.shortestSegments) {
         const isDual = seg.alsoBlood && showBlood;
-        ctx.save();
-        if (!isDual) {
-          ctx.strokeStyle = CT.shortestGlow;
-          ctx.lineWidth = baseLw * 2.7;
-          ctx.beginPath();
-          traceRoundedPolyline(ctx, seg.pts, 10);
-          ctx.stroke();
-        }
-        ctx.strokeStyle = CT.shortest;
-        ctx.lineWidth = isDual ? Math.max(1.8, baseLw * 0.68) : (seg.isPrimaryPair ? baseLw * 1.15 : baseLw * 0.85);
-        if (!seg.isPrimaryPair && !isDual) ctx.setLineDash([8, 4]);
+        if (isDual) shortDual.push(seg);
+        else if (seg.isPrimaryPair) shortNonDualPrimary.push(seg);
+        else shortNonDualSec.push(seg);
+      }
+      if (shortNonDualSec.length) {
         ctx.beginPath();
-        traceRoundedPolyline(ctx, seg.pts, 10);
+        for (const seg of shortNonDualSec) traceRoundedPolyline(ctx, seg.pts, 10);
+        ctx.strokeStyle = CT.shortestGlow;
+        ctx.lineWidth = baseLw * 2.7;
         ctx.stroke();
-        ctx.restore();
+        ctx.strokeStyle = CT.shortest;
+        ctx.lineWidth = baseLw * 0.85;
+        ctx.setLineDash([8, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      if (shortNonDualPrimary.length) {
+        ctx.beginPath();
+        for (const seg of shortNonDualPrimary) traceRoundedPolyline(ctx, seg.pts, 10);
+        ctx.strokeStyle = CT.shortestGlow;
+        ctx.lineWidth = baseLw * 2.7;
+        ctx.stroke();
+        ctx.strokeStyle = CT.shortest;
+        ctx.lineWidth = baseLw * 1.15;
+        ctx.stroke();
+      }
+      if (shortDual.length) {
+        ctx.beginPath();
+        for (const seg of shortDual) traceRoundedPolyline(ctx, seg.pts, 10);
+        ctx.strokeStyle = CT.shortest;
+        ctx.lineWidth = Math.max(1.8, baseLw * 0.68);
+        ctx.stroke();
+      }
+      for (const seg of ov.shortestSegments) {
 
         if (seg.isPrimaryPair && this.cam.scale >= 0.44) {
           const mid = this._polylineMidpoint(seg.pts);
           if (mid) {
-            ctx.save();
             const r = seg.edgeType === 'partner' ? 7 : 4.2;
             ctx.beginPath();
             ctx.arc(mid[0], mid[1], r, 0, Math.PI * 2);
@@ -2016,12 +2726,11 @@ export class TreeCanvas {
             ctx.stroke();
             if (seg.edgeType === 'partner') {
               ctx.fillStyle = CT.stepText;
-              ctx.font = '700 9px Inter, system-ui, sans-serif';
+              ctx.font = `700 9px ${FONT_STACK}`;
               ctx.textAlign = 'center';
               ctx.textBaseline = 'middle';
               ctx.fillText('♥', mid[0], mid[1] + 0.5);
             }
-            ctx.restore();
           }
         }
       }
@@ -2030,16 +2739,154 @@ export class TreeCanvas {
     ctx.restore();
   }
 
-  _drawNode(ctx, n, p, T, lod, hasLineageHighlight) {
+  _getLod2CardSprite(n, p, T, bgColor, borderColor, borderW, isFocus) {
+    const hasPortrait = !!(p.thumb_url && this.imageCache.get(p.thumb_url));
+    const dpr = this.dpr;
+    const pad = 4;
+    const cw = CARD_W + pad * 2;
+    const ch = CARD_H + pad * 2;
+    const slotW = Math.ceil(cw * dpr);
+    const slotH = Math.ceil(ch * dpr);
+
+    if (!this._cardAtlas || this._cardAtlasDpr !== dpr) {
+      // 2 pages x (4 cols x 12 rows) = 96 crisp HiDPI card slots in ONLY 2 GPU textures!
+      this._cardAtlas = new SpriteAtlas(slotW, slotH, 4, 12, 2);
+      this._cardAtlasDpr = dpr;
+    }
+
+    const key = `${p.id}|${this.themeName}|${bgColor}|${borderColor}|${borderW}|${isFocus ? 1 : 0}|${n.isDuplicate ? 1 : 0}|${hasPortrait ? 1 : 0}`;
+    let entry = this._cardAtlas.get(key);
+    if (entry) return entry;
+
+    entry = this._cardAtlas.allocate(key);
+    const cctx = entry.ctx;
+    cctx.save();
+    cctx.setTransform(dpr, 0, 0, dpr, entry.sx + pad * dpr, entry.sy + pad * dpr);
+
+    const accent = p.sex === 'M' ? T.male : (p.sex === 'F' ? T.female : T.other);
+
+    roundRectPath(cctx, 0, 0, CARD_W, CARD_H, 10);
+    cctx.fillStyle = bgColor;
+    cctx.fill();
+    cctx.strokeStyle = borderColor;
+    cctx.lineWidth = borderW;
+    cctx.stroke();
+
+    fillLeftAccentBar(cctx, 0, 0, CARD_H, accent);
+
+    const avatarSize = 52;
+    const avatarX = 14;
+    const avatarY = (CARD_H - avatarSize) / 2;
+    const avatarR = avatarSize / 2;
+
+    this._drawPortraitCircle(
+      cctx,
+      p,
+      avatarX + avatarR,
+      avatarY + avatarR,
+      avatarR,
+      T,
+      isFocus ? T.cardBorderFocus : T.cardBorder,
+      isFocus ? 1.8 : 1
+    );
+
+    const ps = this._getPersonStrings(p);
+    const tx = avatarX + avatarSize + 10;
+    const maxTextW = CARD_W - tx - 10;
+
+    const fName = `650 12.5px ${FONT_STACK}`;
+    cctx.fillStyle = T.textPrimary;
+    cctx.font = fName;
+    cctx.textAlign = 'left';
+    cctx.textBaseline = 'top';
+    cctx.fillText(this.textCache.truncate(cctx, fName, p.display_name, maxTextW), tx, 12);
+
+    if (ps.sub1) {
+      const fSub = `500 11px ${FONT_STACK}`;
+      cctx.fillStyle = T.textSecondary;
+      cctx.font = fSub;
+      cctx.fillText(this.textCache.truncate(cctx, fSub, ps.sub1, maxTextW), tx, 31);
+    }
+
+    if (ps.placeShort) {
+      const fPlace = `450 10.5px ${FONT_STACK}`;
+      cctx.fillStyle = T.textMuted;
+      cctx.font = fPlace;
+      cctx.fillText(this.textCache.truncate(cctx, fPlace, ps.placeShort, Math.max(40, maxTextW - ps.badgesW)), tx, 51);
+    }
+
+    if (p.remarks_count > 0 || p.evidence_count > 0 || p.media_count > 1) {
+      let bx = CARD_W - 8;
+      const by = CARD_H - 18;
+      const fBadge = `600 9.5px ${FONT_STACK}`;
+      cctx.font = fBadge;
+      cctx.textAlign = 'center';
+      cctx.textBaseline = 'middle';
+
+      if (p.remarks_count > 0) {
+        const lbl = `✦${p.remarks_count}`;
+        const w = Math.max(22, this.textCache.measureWidth(cctx, fBadge, lbl) + 8);
+        bx -= w;
+        roundRectPath(cctx, bx, by, w, 14, 4);
+        cctx.fillStyle = T.remarkBadgeBg;
+        cctx.fill();
+        cctx.fillStyle = T.remarkBadgeText;
+        cctx.fillText(lbl, bx + w / 2, by + 7.5);
+        bx -= 4;
+      }
+
+      if (p.evidence_count > 0) {
+        const lbl = `§${p.evidence_count}`;
+        const w = Math.max(22, this.textCache.measureWidth(cctx, fBadge, lbl) + 8);
+        bx -= w;
+        roundRectPath(cctx, bx, by, w, 14, 4);
+        cctx.fillStyle = T.badgeBg;
+        cctx.fill();
+        cctx.fillStyle = T.badgeText;
+        cctx.fillText(lbl, bx + w / 2, by + 7.5);
+        bx -= 4;
+      }
+
+      if (p.media_count > 1) {
+        const lbl = `◫${p.media_count}`;
+        const w = Math.max(22, this.textCache.measureWidth(cctx, fBadge, lbl) + 8);
+        bx -= w;
+        roundRectPath(cctx, bx, by, w, 14, 4);
+        cctx.fillStyle = T.badgeBg;
+        cctx.fill();
+        cctx.fillStyle = T.badgeText;
+        cctx.fillText(lbl, bx + w / 2, by + 7.5);
+      }
+    }
+
+    if (n.isDuplicate) {
+      cctx.beginPath();
+      cctx.arc(CARD_W - 14, 13, 7, 0, Math.PI * 2);
+      cctx.fillStyle = T.badgeBg;
+      cctx.fill();
+      cctx.fillStyle = T.badgeText;
+      cctx.font = `700 9px ${FONT_STACK}`;
+      cctx.textAlign = 'center';
+      cctx.textBaseline = 'middle';
+      cctx.fillText('↺', CARD_W - 14, 13.5);
+    }
+
+    cctx.restore();
+    entry.pad = pad;
+    entry.w = cw;
+    entry.h = ch;
+    return entry;
+  }
+
+  _drawNode(ctx, n, p, T, lod, hasLineageHighlight, isMergedMode, sprites) {
     const x = n.x - CARD_W / 2;
     const y = n.y - CARD_H / 2;
     const isSelected = p.id === this.selectedId;
     const isFocus = p.id === this.focusId;
     const isQuickAdd = this.quickAddNodeKey === n.key;
     const isHovered = this.hoveredNode?.key === n.key;
-    const isAnc = this.lineage.ancestors.has(p.id);
-    const isDesc = this.lineage.descendants.has(p.id);
-    const isMergedMode = this.layout.mode === 'merged' && !!this.layout.connectionOverlay;
+    const isAnc = hasLineageHighlight && this.lineage.ancestors.has(p.id);
+    const isDesc = hasLineageHighlight && this.lineage.descendants.has(p.id);
     const showShortest = this.connectLayer === 'both' || this.connectLayer === 'shortest';
     const showBlood = this.connectLayer === 'both' || this.connectLayer === 'blood';
     const hasFocusBadge = isMergedMode && typeof n.focusIndex === 'number' && n.focusIndex >= 0;
@@ -2062,45 +2909,26 @@ export class TreeCanvas {
 
     const accent = p.sex === 'M' ? T.male : (p.sex === 'F' ? T.female : T.other);
 
-    ctx.save();
     if (isDimmed) ctx.globalAlpha = dimAlpha;
-
-    // LOD 0: Ultra-fast zoomed-out bird's-eye blocks
-    if (lod === 0) {
-      if (hasFocusBadge) ctx.fillStyle = focusColor;
-      else if (isActiveLca) ctx.fillStyle = T.connect.lcaBorder;
-      else if (isSelected) ctx.fillStyle = T.cardBorderSelected;
-      else if (isFocus) ctx.fillStyle = T.cardBorderFocus;
-      else ctx.fillStyle = accent;
-      ctx.fillRect(x, y, CARD_W, CARD_H);
-      ctx.restore();
-      return;
-    }
 
     // Subtle outer halo ring for Focused people and Shared Ancestor (LCA) cards in merged mode
     if (lod === 2 && (hasFocusBadge || isActiveLca)) {
-      ctx.save();
+      const prevAlpha = ctx.globalAlpha;
       roundRectPath(ctx, x - 3.5, y - 3.5, CARD_W + 7, CARD_H + 7, 13);
       ctx.strokeStyle = hasFocusBadge ? focusColor : (n.isSharedAllLca ? T.connect.lcaSharedBorder : T.connect.lcaBorder);
-      ctx.globalAlpha = (isDimmed ? dimAlpha : 1) * 0.28;
+      ctx.globalAlpha = prevAlpha * 0.28;
       ctx.lineWidth = 4.5;
       ctx.stroke();
-      ctx.restore();
+      ctx.globalAlpha = prevAlpha;
     }
 
-    // Card background & border
-    if (lod === 2) {
-      ctx.shadowColor = T.cardShadow;
-      ctx.shadowBlur = isHovered || isSelected || hasFocusBadge || isActiveLca ? 16 : 8;
-      ctx.shadowOffsetY = isHovered ? 4 : 2;
+    // Pre-rendered cached card shadow sprite in LOD 2 (ZERO per-card shadowBlur!)
+    if (lod === 2 && sprites) {
+      const sh = (isHovered || isSelected || hasFocusBadge || isActiveLca) ? sprites.cardElevated : sprites.cardNormal;
+      ctx.drawImage(sh.canvas, x - sh.pad, y - sh.pad, sh.w, sh.h);
     }
-    roundRectPath(ctx, x, y, CARD_W, CARD_H, 10);
-    ctx.fillStyle = isSelected ? T.cardBgSelected : (isHovered ? T.cardBgHover : T.cardBg);
-    ctx.fill();
-    ctx.shadowColor = 'transparent';
-    ctx.shadowBlur = 0;
-    ctx.shadowOffsetY = 0;
 
+    const bgColor = isSelected ? T.cardBgSelected : (isHovered ? T.cardBgHover : T.cardBg);
     let borderColor = T.cardBorder;
     let borderW = 1.25;
     if (isQuickAdd) { borderColor = T.cardBorderFocus; borderW = 2.8; }
@@ -2115,40 +2943,51 @@ export class TreeCanvas {
     else if (hasLineageHighlight && isAnc) { borderColor = T.edgeHighlightAnc; borderW = 1.6; }
     else if (hasLineageHighlight && isDesc) { borderColor = T.edgeHighlightDesc; borderW = 1.6; }
 
-    ctx.strokeStyle = borderColor;
-    ctx.lineWidth = borderW;
-    ctx.stroke();
-
-    // Left gender accent stripe
-    ctx.save();
-    roundRectPath(ctx, x, y, CARD_W, CARD_H, 10);
-    ctx.clip();
-    ctx.fillStyle = accent;
-    ctx.fillRect(x, y, 5, CARD_H);
-    ctx.restore();
-
     // LOD 1: Compact mid-zoom card
     if (lod === 1) {
+      roundRectPath(ctx, x, y, CARD_W, CARD_H, 10);
+      ctx.fillStyle = bgColor;
+      ctx.fill();
+      ctx.strokeStyle = borderColor;
+      ctx.lineWidth = borderW;
+      ctx.stroke();
+      fillLeftAccentBar(ctx, x, y, CARD_H, accent);
+
+      const ps = this._getPersonStrings(p);
+      const nameFont = `600 14px ${FONT_STACK}`;
       ctx.fillStyle = T.textPrimary;
-      ctx.font = '600 14px Inter, system-ui, -apple-system, sans-serif';
+      ctx.font = nameFont;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(truncateText(ctx, p.display_name, CARD_W - 22), x + 13, y + CARD_H * 0.36);
+      ctx.fillText(this.textCache.truncate(ctx, nameFont, p.display_name, CARD_W - 22), x + 13, y + CARD_H * 0.36);
 
-      const life = lifespanText(p);
-      if (life) {
+      if (ps.life) {
+        const lifeFont = `500 12px ${FONT_STACK}`;
         ctx.fillStyle = T.textSecondary;
-        ctx.font = '500 12px Inter, system-ui, -apple-system, sans-serif';
-        ctx.fillText(life, x + 13, y + CARD_H * 0.68);
+        ctx.font = lifeFont;
+        ctx.fillText(this.textCache.truncate(ctx, lifeFont, ps.life, CARD_W - 22), x + 13, y + CARD_H * 0.68);
       }
       if (hasFocusBadge || isActiveLca) {
         this._drawMergedCardBadges(ctx, n, x, y, focusColor, isActiveLca, T, true);
       }
-      ctx.restore();
+      if (isDimmed) ctx.globalAlpha = 1;
       return;
     }
 
-    // LOD 2: Full detailed archival card
+    // LOD 2: Fast cached card sprite (1 drawImage, ZERO roundRect/font-switch/fillText during pan & zoom!)
+    if (this.cam.scale <= 1.25 && !isQuickAdd) {
+      const cardSp = this._getLod2CardSprite(n, p, T, bgColor, borderColor, borderW, isFocus);
+      ctx.drawImage(cardSp.canvas, cardSp.sx, cardSp.sy, cardSp.sw, cardSp.sh, x - cardSp.pad, y - cardSp.pad, cardSp.w, cardSp.h);
+    } else {
+      // Ultra-zoomed-in (>125%) crisp live vector card
+      roundRectPath(ctx, x, y, CARD_W, CARD_H, 10);
+      ctx.fillStyle = bgColor;
+      ctx.fill();
+      ctx.strokeStyle = borderColor;
+      ctx.lineWidth = borderW;
+      ctx.stroke();
+      fillLeftAccentBar(ctx, x, y, CARD_H, accent);
+      const ps = this._getPersonStrings(p);
     const avatarSize = 52;
     const avatarX = x + 14;
     const avatarY = y + (CARD_H - avatarSize) / 2;
@@ -2169,93 +3008,89 @@ export class TreeCanvas {
     const maxTextW = CARD_W - (tx - x) - 10;
 
     // Line 1: Display Name
+    const fName = `650 12.5px ${FONT_STACK}`;
     ctx.fillStyle = T.textPrimary;
-    ctx.font = '650 12.5px Inter, system-ui, -apple-system, sans-serif';
+    ctx.font = fName;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.fillText(truncateText(ctx, p.display_name, maxTextW), tx, y + 12);
+    ctx.fillText(this.textCache.truncate(ctx, fName, p.display_name, maxTextW), tx, y + 12);
 
     // Line 2: Lifespan or maiden/nickname subtitle
-    const life = lifespanText(p);
-    let sub1 = life;
-    if (p.nickname && !p.display_name.toLowerCase().includes(p.nickname.toLowerCase())) {
-      sub1 = sub1 ? `"${p.nickname}" · ${sub1}` : `"${p.nickname}"`;
-    } else if (p.surname && !p.display_name.toLowerCase().includes(p.surname.toLowerCase())) {
-      const neeLbl = t('canvas.nee', { surname: p.surname });
-      sub1 = sub1 ? `${neeLbl} · ${sub1}` : neeLbl;
-    }
-
-    ctx.fillStyle = T.textSecondary;
-    ctx.font = '500 11px Inter, system-ui, -apple-system, sans-serif';
-    if (sub1) {
-      ctx.fillText(truncateText(ctx, sub1, maxTextW), tx, y + 31);
+    if (ps.sub1) {
+      const fSub = `500 11px ${FONT_STACK}`;
+      ctx.fillStyle = T.textSecondary;
+      ctx.font = fSub;
+      ctx.fillText(this.textCache.truncate(ctx, fSub, ps.sub1, maxTextW), tx, y + 31);
     }
 
     // Line 3: Birth/Death Place
-    const placeRaw = p.birth_place || p.death_place || p.occupation || '';
-    const placeShort = placeRaw.split(',')[0].trim();
-    const badgesW = (p.media_count > 1 ? 26 : 0) + (p.evidence_count > 0 ? 26 : 0) + (p.remarks_count > 0 ? 26 : 0);
-    if (placeShort) {
+    if (ps.placeShort) {
+      const fPlace = `450 10.5px ${FONT_STACK}`;
       ctx.fillStyle = T.textMuted;
-      ctx.font = '450 10.5px Inter, system-ui, -apple-system, sans-serif';
-      ctx.fillText(truncateText(ctx, placeShort, Math.max(40, maxTextW - badgesW)), tx, y + 51);
+      ctx.font = fPlace;
+      ctx.fillText(this.textCache.truncate(ctx, fPlace, ps.placeShort, Math.max(40, maxTextW - ps.badgesW)), tx, y + 51);
     }
 
     // Bottom-right subtle count pills
-    let bx = x + CARD_W - 8;
-    const by = y + CARD_H - 18;
-    ctx.font = '600 9.5px Inter, system-ui, -apple-system, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
+    if (p.remarks_count > 0 || p.evidence_count > 0 || p.media_count > 1) {
+      let bx = x + CARD_W - 8;
+      const by = y + CARD_H - 18;
+      const fBadge = `600 9.5px ${FONT_STACK}`;
+      ctx.font = fBadge;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
 
-    if (p.remarks_count > 0) {
-      const lbl = `✦${p.remarks_count}`;
-      const w = Math.max(22, ctx.measureText(lbl).width + 8);
-      bx -= w;
-      roundRectPath(ctx, bx, by, w, 14, 4);
-      ctx.fillStyle = T.remarkBadgeBg;
-      ctx.fill();
-      ctx.fillStyle = T.remarkBadgeText;
-      ctx.fillText(lbl, bx + w / 2, by + 7.5);
-      bx -= 4;
-    }
+      if (p.remarks_count > 0) {
+        const lbl = `✦${p.remarks_count}`;
+        const w = Math.max(22, this.textCache.measureWidth(ctx, fBadge, lbl) + 8);
+        bx -= w;
+        roundRectPath(ctx, bx, by, w, 14, 4);
+        ctx.fillStyle = T.remarkBadgeBg;
+        ctx.fill();
+        ctx.fillStyle = T.remarkBadgeText;
+        ctx.fillText(lbl, bx + w / 2, by + 7.5);
+        bx -= 4;
+      }
 
-    if (p.evidence_count > 0) {
-      const lbl = `§${p.evidence_count}`;
-      const w = Math.max(22, ctx.measureText(lbl).width + 8);
-      bx -= w;
-      roundRectPath(ctx, bx, by, w, 14, 4);
-      ctx.fillStyle = T.badgeBg;
-      ctx.fill();
-      ctx.fillStyle = T.badgeText;
-      ctx.fillText(lbl, bx + w / 2, by + 7.5);
-      bx -= 4;
-    }
+      if (p.evidence_count > 0) {
+        const lbl = `§${p.evidence_count}`;
+        const w = Math.max(22, this.textCache.measureWidth(ctx, fBadge, lbl) + 8);
+        bx -= w;
+        roundRectPath(ctx, bx, by, w, 14, 4);
+        ctx.fillStyle = T.badgeBg;
+        ctx.fill();
+        ctx.fillStyle = T.badgeText;
+        ctx.fillText(lbl, bx + w / 2, by + 7.5);
+        bx -= 4;
+      }
 
-    if (p.media_count > 1) {
-      const lbl = `◫${p.media_count}`;
-      const w = Math.max(22, ctx.measureText(lbl).width + 8);
-      bx -= w;
-      roundRectPath(ctx, bx, by, w, 14, 4);
-      ctx.fillStyle = T.badgeBg;
-      ctx.fill();
-      ctx.fillStyle = T.badgeText;
-      ctx.fillText(lbl, bx + w / 2, by + 7.5);
+      if (p.media_count > 1) {
+        const lbl = `◫${p.media_count}`;
+        const w = Math.max(22, this.textCache.measureWidth(ctx, fBadge, lbl) + 8);
+        bx -= w;
+        roundRectPath(ctx, bx, by, w, 14, 4);
+        ctx.fillStyle = T.badgeBg;
+        ctx.fill();
+        ctx.fillStyle = T.badgeText;
+        ctx.fillText(lbl, bx + w / 2, by + 7.5);
+      }
     }
 
     // Pedigree-collapse duplicate indicator
     if (n.isDuplicate) {
-      roundRectPath(ctx, x + CARD_W - 22, y + 6, 16, 14, 4);
-      ctx.fillStyle = T.edgeHighlightAnc;
+      ctx.beginPath();
+      ctx.arc(x + CARD_W - 14, y + 13, 7, 0, Math.PI * 2);
+      ctx.fillStyle = T.badgeBg;
       ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.font = '700 10px Inter, system-ui, sans-serif';
+      ctx.fillStyle = T.badgeText;
+      ctx.font = `700 9px ${FONT_STACK}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('↺', x + CARD_W - 14, y + 13.5);
     }
+    } // end live-vector LOD 2 fallback
 
-    // Directional expand/navigate branch badges (▲ / ▼ / ◀ / ▶)
+    // Directional expand/navigate branch badges
     const showPlus = this._shouldShowPlus(n);
     if (n.hiddenUp > 0) {
       const isHov = this.hoveredBadge?.node?.key === n.key && this.hoveredBadge?.dir === 'up';
@@ -2273,24 +3108,24 @@ export class TreeCanvas {
       this._drawMergedCardBadges(ctx, n, x, y, focusColor, isActiveLca, T, false);
     }
 
-    // Admin-only '+' quick-add relative button
+    // Admin-only '+' quick-add relative button (uses cached circular shadow sprite!)
     if (showPlus) {
       const pp = this._getPlusPos(n);
       const isPlusHov = this.hoveredPlus?.key === n.key;
-      this._drawPlusButton(ctx, pp.x, pp.y, isPlusHov, isQuickAdd, T);
+      this._drawPlusButton(ctx, pp.x, pp.y, isPlusHov, isQuickAdd, T, sprites);
     }
 
-    ctx.restore();
+    if (isDimmed) ctx.globalAlpha = 1;
   }
 
   _drawMergedCardBadges(ctx, n, x, y, focusColor, isActiveLca, T, compact) {
     const CT = T.connect;
-    ctx.save();
+    const prevAlpha = ctx.globalAlpha;
     ctx.globalAlpha = 1;
     if (focusColor) {
       const num = `#${n.focusIndex + 1}`;
-      ctx.font = compact ? '700 11px Inter, system-ui, sans-serif' : '700 10px Inter, system-ui, sans-serif';
-      const w = Math.max(24, ctx.measureText(num).width + 10);
+      const font = compact ? `700 11px ${FONT_STACK}` : `700 10px ${FONT_STACK}`;
+      const w = Math.max(24, this.textCache.measureWidth(ctx, font, num) + 10);
       const h = compact ? 20 : 18;
       const bx = x + 6;
       const by = y - h / 2 - 1;
@@ -2301,6 +3136,7 @@ export class TreeCanvas {
       ctx.lineWidth = 1.6;
       ctx.stroke();
       ctx.fillStyle = '#ffffff';
+      ctx.font = font;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(num, bx + w / 2, by + h / 2 + 0.5);
@@ -2309,8 +3145,8 @@ export class TreeCanvas {
       const label = compact
         ? '♛'
         : `♛ ${n.isSharedAllLca ? t('connect.lca_all_short') : t('connect.lca_short')}`;
-      ctx.font = compact ? '700 12px Inter, system-ui, sans-serif' : '700 9.5px Inter, system-ui, sans-serif';
-      const w = Math.max(22, ctx.measureText(label).width + 12);
+      const font = compact ? `700 12px ${FONT_STACK}` : `700 9.5px ${FONT_STACK}`;
+      const w = Math.max(22, this.textCache.measureWidth(ctx, font, label) + 12);
       const h = compact ? 20 : 18;
       const bx = x + CARD_W - w - 6;
       const by = y - h / 2 - 1;
@@ -2321,26 +3157,24 @@ export class TreeCanvas {
       ctx.lineWidth = 1.4;
       ctx.stroke();
       ctx.fillStyle = CT.lcaText;
+      ctx.font = font;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(label, bx + w / 2, by + h / 2 + 0.5);
     }
-    ctx.restore();
+    ctx.globalAlpha = prevAlpha;
   }
 
-  _drawPlusButton(ctx, cx, cy, isHover, isActive, T) {
-    ctx.save();
+  _drawPlusButton(ctx, cx, cy, isHover, isActive, T, sprites) {
     const r = 10.5;
-    ctx.shadowColor = T.cardShadow;
-    ctx.shadowBlur = isHover || isActive ? 10 : 5;
-    ctx.shadowOffsetY = 2;
+    if (sprites) {
+      const sh = (isHover || isActive) ? sprites.plusHover : sprites.plusNormal;
+      ctx.drawImage(sh.canvas, cx - sh.half, cy - sh.half, sh.size, sh.size);
+    }
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fillStyle = (isHover || isActive) ? T.expandHoverBg : T.expandBg;
     ctx.fill();
-    ctx.shadowColor = 'transparent';
-    ctx.shadowBlur = 0;
-    ctx.shadowOffsetY = 0;
     ctx.strokeStyle = (isHover || isActive) ? T.expandHoverBg : T.cardBorderFocus;
     ctx.lineWidth = 1.6;
     ctx.stroke();
@@ -2363,13 +3197,11 @@ export class TreeCanvas {
       ctx.lineTo(cx, cy + d);
     }
     ctx.stroke();
-    ctx.restore();
   }
 
   _drawExpandPill(ctx, cx, cy, label, isHover, T) {
-    ctx.save();
-    ctx.font = '600 9.5px Inter, system-ui, -apple-system, sans-serif';
-    const w = Math.max(32, ctx.measureText(label).width + 12);
+    const font = `600 9.5px ${FONT_STACK}`;
+    const w = Math.max(32, this.textCache.measureWidth(ctx, font, label) + 12);
     const h = 18;
     roundRectPath(ctx, cx - w / 2, cy - h / 2, w, h, 9);
     ctx.fillStyle = isHover ? T.expandHoverBg : T.expandBg;
@@ -2378,20 +3210,27 @@ export class TreeCanvas {
     ctx.lineWidth = 1.2;
     ctx.stroke();
     ctx.fillStyle = isHover ? T.expandHoverText : T.textSecondary;
+    ctx.font = font;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(label, cx, cy + 0.5);
-    ctx.restore();
   }
 
-  _renderMinimap() {
-    const ctx = this.mctx;
+  // Pre-render the static minimap once per layout/theme/selection/resize change!
+  _rebuildMinimapStatic() {
     const T = THEMES[this.themeName];
-    const mw = this.minimap.width / this.dpr;
-    const mh = this.minimap.height / this.dpr;
+    const dpr = this.dpr;
+    const mw = this.minimap.width / dpr;
+    const mh = this.minimap.height / dpr;
 
-    ctx.save();
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    if (!this._minimapStaticCanvas) {
+      this._minimapStaticCanvas = document.createElement('canvas');
+    }
+    this._minimapStaticCanvas.width = this.minimap.width;
+    this._minimapStaticCanvas.height = this.minimap.height;
+
+    const ctx = this._minimapStaticCanvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, mw, mh);
 
     roundRectPath(ctx, 0.5, 0.5, mw - 1, mh - 1, 10);
@@ -2454,24 +3293,44 @@ export class TreeCanvas {
       }
     }
 
-    // Draw viewport rectangle
+    this._minimapMeta = { mw, mh, ox, oy, scale, minX: b.minX - pad, minY: b.minY - pad };
+    this._minimapDirty = false;
+  }
+
+  _renderMinimap() {
+    if (this._minimapDirty || !this._minimapStaticCanvas || !this._minimapMeta) {
+      this._rebuildMinimapStatic();
+    }
+    const ctx = this.mctx;
+    const T = THEMES[this.themeName];
+    const { mw, mh, ox, oy, scale, minX, minY } = this._minimapMeta;
+
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.clearRect(0, 0, mw, mh);
+    // 1 blit of cached static tree minimap!
+    ctx.drawImage(this._minimapStaticCanvas, 0, 0, mw, mh);
+
+    // Draw viewport rectangle clamped inside minimap inner bounds (ZERO clip!)
     const halfW = (this.width / 2) / this.cam.scale;
     const halfH = (this.height / 2) / this.cam.scale;
-    const vx = toMiniX(this.cam.x - halfW);
-    const vy = toMiniY(this.cam.y - halfH);
-    const vw = (halfW * 2) * scale;
-    const vh = (halfH * 2) * scale;
+    const rawX0 = ox + (this.cam.x - halfW - minX) * scale;
+    const rawY0 = oy + (this.cam.y - halfH - minY) * scale;
+    const rawX1 = rawX0 + (halfW * 2) * scale;
+    const rawY1 = rawY0 + (halfH * 2) * scale;
 
-    ctx.save();
-    roundRectPath(ctx, 2, 2, mw - 4, mh - 4, 8);
-    ctx.clip();
-    ctx.fillStyle = T.minimapViewport;
-    ctx.fillRect(vx, vy, vw, vh);
-    ctx.strokeStyle = T.minimapViewportStroke;
-    ctx.lineWidth = 1.4;
-    ctx.strokeRect(vx, vy, vw, vh);
-    ctx.restore();
+    const x0 = Math.max(3, Math.min(mw - 3, rawX0));
+    const y0 = Math.max(3, Math.min(mh - 3, rawY0));
+    const x1 = Math.max(3, Math.min(mw - 3, rawX1));
+    const y1 = Math.max(3, Math.min(mh - 3, rawY1));
+    const vw = x1 - x0;
+    const vh = y1 - y0;
 
-    ctx.restore();
+    if (vw > 0.5 && vh > 0.5) {
+      ctx.fillStyle = T.minimapViewport;
+      ctx.fillRect(x0, y0, vw, vh);
+      ctx.strokeStyle = T.minimapViewportStroke;
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(x0, y0, vw, vh);
+    }
   }
 }

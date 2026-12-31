@@ -283,7 +283,10 @@ const treeCanvas = new TreeCanvas(canvasEl, minimapEl, {
     closeInspector();
   },
   onZoomChange(scale) {
-    zoomLabel.textContent = `${Math.round(scale * 100)}%`;
+    const nextText = `${Math.round(scale * 100)}%`;
+    if (zoomLabel.textContent !== nextText) {
+      zoomLabel.textContent = nextText;
+    }
   },
 });
 
@@ -697,6 +700,7 @@ function rebuildLayout({ recenter = false, fit = false } = {}) {
   } else {
     focusBar.classList.add('hidden');
   }
+  treeCanvas.invalidateInsets();
 
   if (effectiveMode === 'merged') {
     if (fit || recenter) {
@@ -774,6 +778,7 @@ function closeInspector() {
   state.selectedDetail = null;
   inspector.classList.add('hidden');
   document.body.classList.remove('drawer-open');
+  treeCanvas.invalidateInsets();
   treeCanvas.setSelection(null, { ancestors: new Set(), descendants: new Set(), immediate: new Set() });
   writeHash();
 }
@@ -785,6 +790,7 @@ async function loadPersonDetail(personId) {
   }
   inspector.classList.remove('hidden');
   document.body.classList.add('drawer-open');
+  treeCanvas.invalidateInsets();
   inspIdBadge.textContent = `ID #${personId}`;
   inspectorBody.innerHTML = `<div class="empty-state">${esc(t('app.loading'))}</div>`;
 
@@ -3686,7 +3692,7 @@ if (btnLang) {
         const uniqueShown = new Set(state.layout.nodes.map(n => n.personId)).size;
         visibleCountEl.textContent = `(${t('inspector.showing_count', { shown: formatNumber(uniqueShown), total: formatNumber(state.graph.persons.length) })})`;
       }
-      treeCanvas.requestRender();
+      treeCanvas.invalidateTextCache();
     }
     syncModeControls();
     updateAuthUI();
@@ -4073,6 +4079,7 @@ function setCompareDrawerCollapsed(collapsed) {
   if (btnComparePanelToggle) {
     btnComparePanelToggle.classList.toggle('active', !state.compareDrawerCollapsed);
   }
+  treeCanvas.invalidateInsets();
 }
 
 function syncCompareUI() {
@@ -4082,6 +4089,7 @@ function syncCompareUI() {
   if (btnConnect) btnConnect.classList.toggle('active', active);
   if (!active) {
     if (connectionDrawer) connectionDrawer.classList.add('hidden');
+    treeCanvas.invalidateInsets();
     return;
   }
 
@@ -4119,6 +4127,7 @@ function positionConnectionDrawer() {
     : null;
   const topPx = barRect && barRect.bottom > 0 ? Math.ceil(barRect.bottom) + 10 : 156;
   connectionDrawer.style.top = `${topPx}px`;
+  treeCanvas.invalidateInsets();
 }
 
 function renderCompareChips() {

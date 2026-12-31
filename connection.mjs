@@ -463,7 +463,7 @@ function findSharedBloodAncestorsAll(graph, ids, ancCache) {
 }
 
 export function analyzeConnections(visibleData, requestedIds) {
-  const graph = buildVisibleGraph(visibleData);
+  const graph = visibleData._graph || (visibleData._graph = buildVisibleGraph(visibleData));
   const ancCache = new Map();
   const primaryId = requestedIds[0];
 

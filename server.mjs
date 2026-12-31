@@ -20,6 +20,8 @@ import {
   validateOrigin,
   timingSafeEqualStr,
   createRateLimiter,
+  createDelayPool,
+  createProgressiveThrottle,
   DEFAULT_TOKEN_EXPIRY_DAYS,
 } from './auth.mjs';
 import {
@@ -31,6 +33,7 @@ import {
   stripGeniFromPublicText,
 } from './privacy.mjs';
 import { analyzeConnections } from './connection.mjs';
+import { buildOpenApiSpec, buildLlmsTxt, ROBOTS_TXT } from './openapi.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -58,10 +61,59 @@ const MAX_CROP_QUEUE = 16;
 const auth = openAuthDb(AUTH_DB_PATH);
 const loginLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: Math.max(5, Number(process.env.LOGIN_IP_MAX || 10)) });
 const globalLoginLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: Math.max(10, Number(process.env.LOGIN_GLOBAL_MAX || 100)) });
-const publicTreeLimiter = createRateLimiter({ windowMs: 60 * 1000, max: Math.max(5, Number(process.env.PUBLIC_TREE_RATE_MAX || 30)) });
-const publicApiLimiter = createRateLimiter({ windowMs: 60 * 1000, max: Math.max(10, Number(process.env.PUBLIC_API_RATE_MAX || 90)) });
-const publicCropLimiter = createRateLimiter({ windowMs: 60 * 1000, max: Math.max(20, Number(process.env.PUBLIC_CROP_RATE_MAX || 180)) });
-const publicMediaLimiter = createRateLimiter({ windowMs: 60 * 1000, max: Math.max(30, Number(process.env.PUBLIC_MEDIA_RATE_MAX || 300)) });
+
+// Scraper- & LLM-agent-friendly progressive public read throttling with DoS-safe concurrency caps
+const THROTTLE_MIN_DELAY_MS = Math.max(10, Number(process.env.PUBLIC_THROTTLE_MIN_DELAY_MS || 100));
+const THROTTLE_MAX_DELAY_MS = Math.max(THROTTLE_MIN_DELAY_MS, Number(process.env.PUBLIC_THROTTLE_MAX_DELAY_MS || 2500));
+const publicDelayPool = createDelayPool({
+  globalMaxDelayed: Math.max(2, Number(process.env.PUBLIC_THROTTLE_GLOBAL_MAX_DELAYED || 64)),
+  perIpMaxDelayed: Math.max(1, Number(process.env.PUBLIC_THROTTLE_PER_IP_MAX_DELAYED || 6)),
+});
+
+function makePublicThrottle(defaultBurst, defaultRamp, defaultHard, burstEnv, hardEnv, legacyEnv) {
+  const hardMax = Math.max(1, Number(process.env[hardEnv] || process.env[legacyEnv] || defaultHard));
+  const rawBurst = Math.max(1, Number(process.env[burstEnv] || defaultBurst));
+  const burstAllowance = Math.min(rawBurst, hardMax);
+  const rampSpan = Math.max(1, Math.min(defaultRamp, Math.max(1, hardMax - burstAllowance)));
+  return createProgressiveThrottle({
+    windowMs: 60 * 1000,
+    burstAllowance,
+    rampSpan,
+    minDelayMs: THROTTLE_MIN_DELAY_MS,
+    maxDelayMs: THROTTLE_MAX_DELAY_MS,
+    hardMax,
+    delayPool: publicDelayPool,
+  });
+}
+
+const publicTreeThrottle = makePublicThrottle(12, 24, 120, 'PUBLIC_TREE_BURST', 'PUBLIC_TREE_HARD_MAX', 'PUBLIC_TREE_RATE_MAX');
+const publicApiThrottle = makePublicThrottle(60, 60, 360, 'PUBLIC_API_BURST', 'PUBLIC_API_HARD_MAX', 'PUBLIC_API_RATE_MAX');
+const publicCropThrottle = makePublicThrottle(120, 120, 600, 'PUBLIC_CROP_BURST', 'PUBLIC_CROP_HARD_MAX', 'PUBLIC_CROP_RATE_MAX');
+const publicMediaThrottle = makePublicThrottle(150, 150, 720, 'PUBLIC_MEDIA_BURST', 'PUBLIC_MEDIA_HARD_MAX', 'PUBLIC_MEDIA_RATE_MAX');
+
+async function applyPublicThrottle(throttle, clientIpBucket, req, res) {
+  const th = await throttle.acquire(clientIpBucket, req, res);
+  if (th.aborted) return false;
+  if (!res.headersSent) {
+    res.setHeader('RateLimit-Policy', th.policyHeader);
+  }
+  if (!th.allowed) {
+    const msg = th.reason === 'concurrency_cap'
+      ? 'Too many concurrent throttled requests — please reduce parallelism and retry'
+      : 'Rate limit exceeded';
+    sendError(res, 429, msg, {
+      headers: {
+        'Retry-After': String(th.retryAfterSec),
+        'RateLimit-Policy': th.policyHeader,
+      },
+    });
+    return false;
+  }
+  if (th.delayMs > 0 && !res.headersSent) {
+    res.setHeader('X-Throttle-Delay-Ms', String(th.delayMs));
+  }
+  return true;
+}
 
 fs.mkdirSync(MEDIA_DIR, { recursive: true });
 fs.mkdirSync(THUMBS_DIR, { recursive: true });
@@ -167,10 +219,12 @@ db.exec(`
 const privacyCache = createPrivacyCache(db);
 const publicTreeCache = new Map();
 const MAX_TREE_CACHE_ENTRIES = 16;
+let publicConnectionCache = { revKey: null, data: null };
 
 function invalidateCaches() {
   privacyCache.invalidate();
   publicTreeCache.clear();
+  publicConnectionCache = { revKey: null, data: null };
 }
 
 const MIME_TYPES = {
@@ -1753,9 +1807,39 @@ const server = http.createServer(async (req, res) => {
       return sendError(res, 401, 'Invalid or expired API token');
     }
 
-    // ---------- Public Health ----------
-    if (pathname === '/api/health' && method === 'GET') {
-      return sendJson(res, 200, { ok: true });
+    // ---------- Public Health & Crawler/LLM Discovery ----------
+    if (pathname === '/api/health' && (method === 'GET' || method === 'HEAD')) {
+      const body = JSON.stringify({ ok: true });
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': Buffer.byteLength(body),
+        'Cache-Control': 'no-store',
+      });
+      res.end(method === 'HEAD' ? undefined : body);
+      return;
+    }
+
+    if (pathname === '/robots.txt' && (method === 'GET' || method === 'HEAD')) {
+      const buf = Buffer.from(ROBOTS_TXT, 'utf8');
+      res.writeHead(200, {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Content-Length': buf.length,
+        'Cache-Control': 'public, max-age=3600',
+      });
+      res.end(method === 'HEAD' ? undefined : buf);
+      return;
+    }
+
+    if (pathname === '/llms.txt' && (method === 'GET' || method === 'HEAD')) {
+      const privacyContact = getSetting('privacy_contact_text', '');
+      const buf = Buffer.from(buildLlmsTxt({ privacyContact }), 'utf8');
+      res.writeHead(200, {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Content-Length': buf.length,
+        'Cache-Control': 'public, max-age=300',
+      });
+      res.end(method === 'HEAD' ? undefined : buf);
+      return;
     }
 
     // ---------- Auth Endpoints (allowed even when must_change_password is active) ----------
@@ -1869,10 +1953,7 @@ const server = http.createServer(async (req, res) => {
     // ---------- Media & Thumbs (STRICT server-side AVG authorization + M3 rate limit) ----------
     if ((method === 'GET' || method === 'HEAD') && pathname.startsWith('/media/')) {
       if (role === 'public') {
-        const rl = publicMediaLimiter.check(clientIpBucket);
-        if (!rl.allowed) {
-          return sendError(res, 429, 'Rate limit exceeded', { headers: { 'Retry-After': String(rl.retryAfterSec) } });
-        }
+        if (!(await applyPublicThrottle(publicMediaThrottle, clientIpBucket, req, res))) return;
       }
       const rawRel = pathname.slice('/media/'.length);
       const normRel = canonicalRelFromUrl(rawRel);
@@ -1895,10 +1976,7 @@ const server = http.createServer(async (req, res) => {
 
     if ((method === 'GET' || method === 'HEAD') && pathname.startsWith('/thumbs/')) {
       if (role === 'public') {
-        const rl = publicMediaLimiter.check(clientIpBucket);
-        if (!rl.allowed) {
-          return sendError(res, 429, 'Rate limit exceeded', { headers: { 'Retry-After': String(rl.retryAfterSec) } });
-        }
+        if (!(await applyPublicThrottle(publicMediaThrottle, clientIpBucket, req, res))) return;
       }
       const rawRel = pathname.slice('/thumbs/'.length);
       const normRel = canonicalRelFromUrl(rawRel);
@@ -2105,12 +2183,27 @@ const server = http.createServer(async (req, res) => {
     }
 
     // ---------- Read API Endpoints ----------
+    if (pathname === '/api/openapi.json' && (method === 'GET' || method === 'HEAD')) {
+      if (role === 'public') {
+        if (!(await applyPublicThrottle(publicApiThrottle, clientIpBucket, req, res))) return;
+      }
+      const proto = isTransportSecure(req, TRUST_PROXY) ? 'https' : 'http';
+      const rawHost = String((TRUST_PROXY && req.headers['x-forwarded-host']) || req.headers.host || '').split(',')[0].trim();
+      const safeHost = /^[a-zA-Z0-9._:\-\[\]]+$/.test(rawHost) ? rawHost : '';
+      const baseUrl = safeHost ? `${proto}://${safeHost}` : '';
+      const buf = Buffer.from(JSON.stringify(buildOpenApiSpec({ baseUrl }), null, 2), 'utf8');
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': buf.length,
+        'Cache-Control': 'public, max-age=300',
+      });
+      res.end(method === 'HEAD' ? undefined : buf);
+      return;
+    }
+
     if (pathname === '/api/version' && method === 'GET') {
       if (role === 'public') {
-        const rl = publicApiLimiter.check(clientIpBucket);
-        if (!rl.allowed) {
-          return sendError(res, 429, 'Rate limit exceeded', { headers: { 'Retry-After': String(rl.retryAfterSec) } });
-        }
+        if (!(await applyPublicThrottle(publicApiThrottle, clientIpBucket, req, res))) return;
         const { ver, snap } = getPrivacySnap();
         return sendJson(res, 200, { version: getPublicVersionToken(ver, snap) });
       }
@@ -2120,13 +2213,11 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/tree' && method === 'GET') {
       const acceptsGzip = /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
       if (role === 'public') {
-        const rl = publicTreeLimiter.check(clientIpBucket);
-        if (!rl.allowed) {
-          return sendError(res, 429, 'Rate limit exceeded', { headers: { 'Retry-After': String(rl.retryAfterSec) } });
-        }
+        if (!(await applyPublicThrottle(publicTreeThrottle, clientIpBucket, req, res))) return;
         const { ver, snap } = getPrivacySnap();
         const revKey = `${snap.todayKey}:${ver.version}`;
-        const cacheKey = `${revKey}:${urlObj.searchParams.toString()}`;
+        // Key strictly on revKey — getTreeData('public') ignores query params so random ?r=... can never bust the cache
+        const cacheKey = revKey;
         let entry = publicTreeCache.get(cacheKey);
         if (!entry) {
           // Drop stale entries from older revisions
@@ -2201,10 +2292,7 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/connection' && method === 'GET') {
       if (role === 'public') {
-        const rl = publicApiLimiter.check(clientIpBucket);
-        if (!rl.allowed) {
-          return sendError(res, 429, 'Rate limit exceeded', { headers: { 'Retry-After': String(rl.retryAfterSec) } });
-        }
+        if (!(await applyPublicThrottle(publicApiThrottle, clientIpBucket, req, res))) return;
       }
       const rawIds = (urlObj.searchParams.get('ids') || '').trim();
       if (!rawIds) {
@@ -2234,8 +2322,17 @@ const server = http.createServer(async (req, res) => {
       }
 
       const isPublic = role === 'public';
-      const snap = isPublic ? getPrivacySnap().snap : null;
-      const visibleData = getVisibleConnectionData(role, snap);
+      let visibleData;
+      if (isPublic) {
+        const { ver, snap } = getPrivacySnap();
+        const revKey = `${snap.todayKey}:${ver.version}`;
+        if (publicConnectionCache.revKey !== revKey || !publicConnectionCache.data) {
+          publicConnectionCache = { revKey, data: getVisibleConnectionData('public', snap) };
+        }
+        visibleData = publicConnectionCache.data;
+      } else {
+        visibleData = getVisibleConnectionData(role, null);
+      }
 
       // Strict privacy: identical 404 whether missing or hidden/living
       for (const id of ids) {
@@ -2250,14 +2347,15 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/search' && method === 'GET') {
       if (role === 'public') {
-        const rl = publicApiLimiter.check(clientIpBucket);
-        if (!rl.allowed) {
-          return sendError(res, 429, 'Rate limit exceeded', { headers: { 'Retry-After': String(rl.retryAfterSec) } });
-        }
+        if (!(await applyPublicThrottle(publicApiThrottle, clientIpBucket, req, res))) return;
       }
       const q = (urlObj.searchParams.get('q') || '').trim();
       if (!q) return sendJson(res, 200, { results: [] });
-      const like = `%${q}%`;
+      if (q.length > 120) {
+        return sendError(res, 400, 'Search query must be 120 characters or fewer');
+      }
+      const escapedQ = q.replace(/[\\%_]/g, '\\$&');
+      const like = `%${escapedQ}%`;
       const isPublic = role === 'public';
       const snap = isPublic ? getPrivacySnap().snap : null;
       // L6: Filter protected persons BEFORE applying result LIMIT so broad queries never truncate public matches
@@ -2267,10 +2365,10 @@ const server = http.createServer(async (req, res) => {
                    p.sex, p.birth_year, p.death_year, p.birth_place, p.death_place
             FROM persons p
             LEFT JOIN person_names pn ON pn.person_id = p.id
-            WHERE p.given_name LIKE ? OR p.surname LIKE ? OR p.married_name LIKE ?
-               OR p.nickname LIKE ? OR p.display_name LIKE ? OR pn.full_name LIKE ?
-               OR p.birth_place LIKE ? OR p.death_place LIKE ?
-               OR (p.given_name || ' ' || p.surname) LIKE ?
+            WHERE p.given_name LIKE ? ESCAPE '\\' OR p.surname LIKE ? ESCAPE '\\' OR p.married_name LIKE ? ESCAPE '\\'
+               OR p.nickname LIKE ? ESCAPE '\\' OR p.display_name LIKE ? ESCAPE '\\' OR pn.full_name LIKE ? ESCAPE '\\'
+               OR p.birth_place LIKE ? ESCAPE '\\' OR p.death_place LIKE ? ESCAPE '\\'
+               OR (p.given_name || ' ' || p.surname) LIKE ? ESCAPE '\\'
             ORDER BY p.surname ASC, p.given_name ASC
           `).all(like, like, like, like, like, like, like, like, like)
             .filter(r => snap.publicPersonIds.has(r.id))
@@ -2280,10 +2378,10 @@ const server = http.createServer(async (req, res) => {
                    p.sex, p.birth_year, p.death_year, p.birth_place, p.death_place
             FROM persons p
             LEFT JOIN person_names pn ON pn.person_id = p.id
-            WHERE p.given_name LIKE ? OR p.surname LIKE ? OR p.married_name LIKE ?
-               OR p.nickname LIKE ? OR p.display_name LIKE ? OR pn.full_name LIKE ?
-               OR p.birth_place LIKE ? OR p.death_place LIKE ? OR p.geni_id LIKE ?
-               OR (p.given_name || ' ' || p.surname) LIKE ?
+            WHERE p.given_name LIKE ? ESCAPE '\\' OR p.surname LIKE ? ESCAPE '\\' OR p.married_name LIKE ? ESCAPE '\\'
+               OR p.nickname LIKE ? ESCAPE '\\' OR p.display_name LIKE ? ESCAPE '\\' OR pn.full_name LIKE ? ESCAPE '\\'
+               OR p.birth_place LIKE ? ESCAPE '\\' OR p.death_place LIKE ? ESCAPE '\\' OR p.geni_id LIKE ? ESCAPE '\\'
+               OR (p.given_name || ' ' || p.surname) LIKE ? ESCAPE '\\'
             ORDER BY p.surname ASC, p.given_name ASC
             LIMIT 40
           `).all(like, like, like, like, like, like, like, like, like, like);
@@ -2307,10 +2405,7 @@ const server = http.createServer(async (req, res) => {
     let m = pathname.match(/^\/api\/persons?\/(\d+)$/);
     if (m && method === 'GET') {
       if (role === 'public') {
-        const rl = publicApiLimiter.check(clientIpBucket);
-        if (!rl.allowed) {
-          return sendError(res, 429, 'Rate limit exceeded', { headers: { 'Retry-After': String(rl.retryAfterSec) } });
-        }
+        if (!(await applyPublicThrottle(publicApiThrottle, clientIpBucket, req, res))) return;
       }
       const snap = role === 'public' ? getPrivacySnap().snap : null;
       const detail = getPersonDetail(Number(m[1]), role, snap);
@@ -2651,10 +2746,7 @@ const server = http.createServer(async (req, res) => {
     m = pathname.match(/^\/api\/families\/(\d+)$/);
     if (m && method === 'GET') {
       if (role === 'public') {
-        const rl = publicApiLimiter.check(clientIpBucket);
-        if (!rl.allowed) {
-          return sendError(res, 429, 'Rate limit exceeded', { headers: { 'Retry-After': String(rl.retryAfterSec) } });
-        }
+        if (!(await applyPublicThrottle(publicApiThrottle, clientIpBucket, req, res))) return;
       }
       const snap = role === 'public' ? getPrivacySnap().snap : null;
       const fam = getFamilyDetail(Number(m[1]), role, snap);
@@ -3054,10 +3146,7 @@ const server = http.createServer(async (req, res) => {
     m = pathname.match(/^\/api\/media\/(\d+)\/crop$/);
     if (m && (method === 'GET' || method === 'HEAD')) {
       if (role === 'public') {
-        const rl = publicCropLimiter.check(clientIpBucket);
-        if (!rl.allowed) {
-          return sendError(res, 429, 'Rate limit exceeded', { headers: { 'Retry-After': String(rl.retryAfterSec) } });
-        }
+        if (!(await applyPublicThrottle(publicCropThrottle, clientIpBucket, req, res))) return;
       }
       const mediaId = Number(m[1]);
       const snap = role === 'public' ? getPrivacySnap().snap : null;
@@ -3116,10 +3205,7 @@ const server = http.createServer(async (req, res) => {
     m = pathname.match(/^\/api\/persons\/(\d+)\/avatar$/);
     if (m && (method === 'GET' || method === 'HEAD')) {
       if (role === 'public') {
-        const rl = publicCropLimiter.check(clientIpBucket);
-        if (!rl.allowed) {
-          return sendError(res, 429, 'Rate limit exceeded', { headers: { 'Retry-After': String(rl.retryAfterSec) } });
-        }
+        if (!(await applyPublicThrottle(publicCropThrottle, clientIpBucket, req, res))) return;
       }
       const personId = Number(m[1]);
       const rawSize = urlObj.searchParams.get('size');
@@ -3263,10 +3349,7 @@ const server = http.createServer(async (req, res) => {
     m = pathname.match(/^\/api\/media\/(\d+)$/);
     if (m && method === 'GET') {
       if (role === 'public') {
-        const rl = publicApiLimiter.check(clientIpBucket);
-        if (!rl.allowed) {
-          return sendError(res, 429, 'Rate limit exceeded', { headers: { 'Retry-After': String(rl.retryAfterSec) } });
-        }
+        if (!(await applyPublicThrottle(publicApiThrottle, clientIpBucket, req, res))) return;
       }
       const snap = role === 'public' ? getPrivacySnap().snap : null;
       const detail = getMediaDetail(Number(m[1]), role, snap);
@@ -3409,10 +3492,7 @@ const server = http.createServer(async (req, res) => {
     m = pathname.match(/^\/api\/media\/(\d+)\/tags$/);
     if (m && method === 'GET') {
       if (role === 'public') {
-        const rl = publicApiLimiter.check(clientIpBucket);
-        if (!rl.allowed) {
-          return sendError(res, 429, 'Rate limit exceeded', { headers: { 'Retry-After': String(rl.retryAfterSec) } });
-        }
+        if (!(await applyPublicThrottle(publicApiThrottle, clientIpBucket, req, res))) return;
       }
       const mediaId = Number(m[1]);
       const snap = role === 'public' ? getPrivacySnap().snap : null;
@@ -3844,6 +3924,13 @@ const server = http.createServer(async (req, res) => {
     }
   }
 });
+
+// Hardened HTTP timeouts & socket cap against Slowloris / connection hoarding
+server.headersTimeout = Math.max(2000, Number(process.env.HTTP_HEADERS_TIMEOUT_MS || 10_000));
+server.requestTimeout = Math.max(5000, Number(process.env.HTTP_REQUEST_TIMEOUT_MS || 30_000));
+server.keepAliveTimeout = Math.max(1000, Number(process.env.HTTP_KEEPALIVE_TIMEOUT_MS || 5_000));
+server.maxHeadersCount = Math.max(32, Number(process.env.HTTP_MAX_HEADERS_COUNT || 64));
+server.maxConnections = Math.max(32, Number(process.env.MAX_CONNECTIONS || 256));
 
 server.listen(PORT, HOST, () => {
   console.log(`Maartens Archief server listening on http://${HOST}:${PORT}`);

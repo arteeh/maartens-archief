@@ -17,6 +17,7 @@ services:
       PORT: "8450"
       DATA_DIR: "/app/data"
       TZ: "Europe/Amsterdam"
+      NODE_OPTIONS: "--max-old-space-size=320"
       MAX_CROP_CACHE_MB: "128"
       TRUST_PROXY: "true"
       # Set to "true" ONLY when all external traffic passes through Cloudflare Tunnel
@@ -28,6 +29,9 @@ services:
       - /tmp:rw,noexec,nosuid,size=64m
     cpus: 1
     mem_limit: 512m
+    # Disables container swap (Docker Compose). Note: podman-compose 1.6.0 ignores memswap_limit;
+    # run `podman update --memory 512m --memory-swap 512m family-tree` after `podman compose up -d --build`.
+    memswap_limit: 512m
     pids_limit: 128
     cap_drop: [ALL]
     security_opt:
