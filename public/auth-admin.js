@@ -121,14 +121,60 @@ export async function fetchAuthMe() {
 }
 
 // ---------- Standalone Modal Shell (cleanly isolated from form-modal) ----------
-function createDialogBackdrop(cardClass = 'auth-card', { allowBackdropClose = true, allowEsc = true } = {}) {
+function createDialogBackdrop(
+  cardClass = 'auth-card',
+  { allowBackdropClose = true, allowEsc = true, centered = true } = {}
+) {
   const backdrop = document.createElement('div');
-  backdrop.className = 'modal-backdrop auth-modal-backdrop';
+  backdrop.className = centered
+    ? 'modal-backdrop auth-modal-backdrop auth-modal-centered'
+    : 'modal-backdrop auth-modal-backdrop';
   backdrop.innerHTML = `<div class="${cardClass}" role="dialog" aria-modal="true"></div>`;
   document.body.appendChild(backdrop);
 
+  const vv = centered ? window.visualViewport : null;
+  let vvRaf = 0;
+  function syncVisualViewport() {
+    vvRaf = 0;
+    if (!vv) return;
+    if (vv.scale > 1.05) {
+      backdrop.style.removeProperty('--vv-top');
+      backdrop.style.removeProperty('--vv-bottom');
+      return;
+    }
+    const layoutH = backdrop.clientHeight || window.innerHeight;
+    const topInset = Math.max(0, Math.round(vv.offsetTop));
+    const bottomInset = Math.max(0, Math.round(layoutH - (vv.offsetTop + vv.height)));
+    if (layoutH - topInset - bottomInset < 120) {
+      backdrop.style.removeProperty('--vv-top');
+      backdrop.style.removeProperty('--vv-bottom');
+      return;
+    }
+    backdrop.style.setProperty('--vv-top', `${topInset}px`);
+    backdrop.style.setProperty('--vv-bottom', `${bottomInset}px`);
+  }
+  function scheduleVisualViewportSync() {
+    if (!vv || vvRaf) return;
+    vvRaf = requestAnimationFrame(syncVisualViewport);
+  }
+  if (vv) {
+    syncVisualViewport();
+    vv.addEventListener('resize', scheduleVisualViewportSync);
+    vv.addEventListener('scroll', scheduleVisualViewportSync);
+    window.addEventListener('resize', scheduleVisualViewportSync);
+  }
+
   function close() {
     document.removeEventListener('keydown', onKey);
+    if (vv) {
+      vv.removeEventListener('resize', scheduleVisualViewportSync);
+      vv.removeEventListener('scroll', scheduleVisualViewportSync);
+      window.removeEventListener('resize', scheduleVisualViewportSync);
+    }
+    if (vvRaf) {
+      cancelAnimationFrame(vvRaf);
+      vvRaf = 0;
+    }
     backdrop.remove();
   }
   function onKey(e) {
@@ -179,7 +225,7 @@ export function openLoginModal({ onSuccess } = {}) {
   const errEl = card.querySelector('#login-error');
   const submitBtn = card.querySelector('#login-submit');
   const userInput = card.querySelector('#login-username');
-  setTimeout(() => userInput?.focus(), 20);
+  setTimeout(() => userInput?.focus({ preventScroll: true }), 20);
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -281,7 +327,7 @@ export function openChangePasswordModal({ forced = false, onSuccess, onLogout } 
   const form = card.querySelector('#chpw-form');
   const errEl = card.querySelector('#chpw-error');
   const submitBtn = card.querySelector('#chpw-submit');
-  setTimeout(() => card.querySelector('#chpw-current')?.focus(), 20);
+  setTimeout(() => card.querySelector('#chpw-current')?.focus({ preventScroll: true }), 20);
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -370,7 +416,7 @@ export function openPrivacyModal({ privacyContact } = {}) {
 
 // ---------- Admin Modal (Users, Public & Privacy, API Tokens, Audit Log) ----------
 export function openAdminModal({ graph, onSettingsSaved } = {}) {
-  const { card, close } = createDialogBackdrop('form-card admin-modal-card');
+  const { card, close } = createDialogBackdrop('form-card admin-modal-card', { centered: false });
   let activeTab = 'users';
   let usersCache = [];
   let settingsCache = null;
