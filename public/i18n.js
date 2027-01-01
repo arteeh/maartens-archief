@@ -1,7 +1,9 @@
 // Lightweight i18n + Dutch regional formatting module (zero external dependencies).
-// Default UI language: English ('en') with Dutch regional conventions (nl-NL:
-// day-first dates, DD-MM-YYYY numeric, 24-hour clock, metric units, nl-NL numbers).
+// Default UI language: Dutch ('nl') with Dutch regional conventions (nl-NL:
+// day-first dates, DD-MM-YYYY numeric, 24-hour clock, metric units, nl-NL numbers)
+// and English ('en') loaded as fallback catalog for any missing keys.
 
+export const DEFAULT_LOCALE = 'nl';
 export const SUPPORTED_LOCALES = ['en', 'nl'];
 export const REGIONAL_LOCALE = 'nl-NL';
 export const GEDCOM_MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
@@ -23,7 +25,7 @@ const MONTH_ALIASES = {
 
 const STORAGE_KEY = 'stamboom_lang';
 const catalogs = {};
-let currentLang = 'en';
+let currentLang = DEFAULT_LOCALE;
 const listeners = new Set();
 
 function lookup(dict, key) {
@@ -49,7 +51,7 @@ export async function initI18n() {
   const saved = (() => {
     try { return localStorage.getItem(STORAGE_KEY); } catch { return null; }
   })();
-  currentLang = SUPPORTED_LOCALES.includes(saved) ? saved : 'en';
+  currentLang = SUPPORTED_LOCALES.includes(saved) ? saved : DEFAULT_LOCALE;
   // Always load English fallback + active language
   await Promise.all([
     loadCatalog('en'),
@@ -65,7 +67,7 @@ export function getLocale() {
 }
 
 export async function setLocale(lang) {
-  const next = SUPPORTED_LOCALES.includes(lang) ? lang : 'en';
+  const next = SUPPORTED_LOCALES.includes(lang) ? lang : DEFAULT_LOCALE;
   if (!catalogs[next]) await loadCatalog(next);
   currentLang = next;
   try { localStorage.setItem(STORAGE_KEY, next); } catch {}

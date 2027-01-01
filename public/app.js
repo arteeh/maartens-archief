@@ -21,12 +21,14 @@ import {
   openAdminModal,
 } from './auth-admin.js';
 
+const DEFAULT_DEPTH = 4;
+
 const state = {
   treeData: null,
   graph: null,
   layout: null,
   mode: 'hourglass', // hourglass | compass | horizontal | fan | ancestors | descendants
-  depth: 8,
+  depth: DEFAULT_DEPTH,
   rootId: null,
   focusId: null,
   selectedId: null,
@@ -393,7 +395,7 @@ function readHash() {
   const person = Number(h.get('person'));
   state.selectedId = person > 0 ? person : null;
   const depth = Number(h.get('depth') || h.get('gen'));
-  if (depth > 0) state.depth = depth;
+  state.depth = depth > 0 ? depth : DEFAULT_DEPTH;
 }
 
 function buildHashString() {
@@ -408,7 +410,7 @@ function buildHashString() {
   if (state.mode) h.set('mode', state.mode);
   if (state.focusId) h.set('focus', String(state.focusId));
   if (state.selectedId) h.set('person', String(state.selectedId));
-  if (state.depth !== 8) h.set('depth', String(state.depth));
+  if (state.depth !== DEFAULT_DEPTH) h.set('depth', String(state.depth));
   return '#' + h.toString();
 }
 
@@ -661,6 +663,9 @@ function updateStatsPill(st) {
 function rebuildLayout({ recenter = false, fit = false } = {}) {
   if (!state.graph) return;
   const isMerged = state.compareActive && state.compareIds.length >= 2 && !!state.compareData;
+  if (!isMerged && (!state.focusId || !state.graph.personById.has(state.focusId))) {
+    state.focusId = state.rootId;
+  }
   const effectiveMode = isMerged ? 'merged' : state.mode;
   const layout = isMerged
     ? computeLayout(state.graph, 'merged', state.compareIds[0], {
@@ -3877,6 +3882,15 @@ window.addEventListener('hashchange', async () => {
   const prevDepth = state.depth;
   const prevCmpKey = state.compareActive ? state.compareIds.join(',') : '';
   readHash();
+  let normalizedInvalidHash = false;
+  if (!state.focusId || !state.graph.personById.has(state.focusId)) {
+    state.focusId = state.rootId;
+    normalizedInvalidHash = true;
+  }
+  if (state.selectedId && !state.graph.personById.has(state.selectedId)) {
+    state.selectedId = null;
+    normalizedInvalidHash = true;
+  }
   if (state.pendingCompareIds && state.pendingCompareIds.length >= 2) {
     const reqIds = state.pendingCompareIds;
     state.pendingCompareIds = null;
@@ -3903,6 +3917,8 @@ window.addEventListener('hashchange', async () => {
   if (focusChanged) {
     closeQuickAdd();
     rebuildLayout({ recenter: true, fit: state.mode === 'fan' ? true : false });
+  } else if (normalizedInvalidHash) {
+    writeHash();
   }
   if (state.selectedId && state.selectedId !== prevSelected) {
     selectPerson(state.selectedId, { pan: !focusChanged, pushMobileHistory: false });

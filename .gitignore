@@ -1,4 +1,5 @@
 data/
+credentials/
 AGENTS.md
 .playwright-cli/
 node_modules/

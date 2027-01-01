@@ -1,4 +1,5 @@
 data/
+credentials/
 scripts/*.py
 *.md
 compose.yaml

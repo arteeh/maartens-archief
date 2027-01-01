@@ -258,20 +258,33 @@ export function isLoopbackHost(hostname) {
 }
 
 /**
- * True iff THIS HTTP request actually arrived over TLS/HTTPS (either direct TLS or via trusted proxy X-Forwarded-Proto: https).
+ * True iff THIS HTTP request actually arrived over TLS/HTTPS (direct TLS,
+ * trusted proxy X-Forwarded-Proto: https, or trusted Cloudflare CF-Visitor
+ * scheme https when X-Forwarded-Proto is absent).
  */
-export function isTransportSecure(req, trustProxy = false) {
+export function isTransportSecure(req, opts = false, trustCfHeadersArg = false) {
   if (req.socket?.encrypted) return true;
+  const trustProxy = typeof opts === 'boolean' ? opts : Boolean(opts?.trustProxy);
+  const trustCfHeaders = typeof opts === 'boolean' ? Boolean(trustCfHeadersArg) : Boolean(opts?.trustCfHeaders);
   if (trustProxy && isTrustedProxyPeer(req.socket?.remoteAddress)) {
     const xfp = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
     if (xfp === 'https') return true;
+    if (trustCfHeaders && !xfp) {
+      const cfVisitor = req.headers['cf-visitor'];
+      if (typeof cfVisitor === 'string' && cfVisitor.length <= 256) {
+        try {
+          const parsed = JSON.parse(cfVisitor);
+          if (String(parsed?.scheme || '').toLowerCase() === 'https') return true;
+        } catch {}
+      }
+    }
   }
   return false;
 }
 
-export function isSecureRequest(req, trustProxy = false) {
+export function isSecureRequest(req, opts = false, trustCfHeadersArg = false) {
   if (process.env.COOKIE_SECURE === 'true') return true;
-  return isTransportSecure(req, trustProxy);
+  return isTransportSecure(req, opts, trustCfHeadersArg);
 }
 
 export function parseCookies(req) {
@@ -749,7 +762,7 @@ export function openAuthDb(authDbPath) {
     return { rawToken, sessionId, csrfToken };
   }
 
-  function resolveRequestAuth(req, trustProxy = false) {
+  function resolveRequestAuth(req, opts = false, trustCfHeadersArg = false) {
     // 1. Authorization: Bearer <token>
     const authHeader = req.headers.authorization;
     if (typeof authHeader === 'string' && /^Bearer\s+/i.test(authHeader)) {
@@ -792,7 +805,7 @@ export function openAuthDb(authDbPath) {
     }
 
     // 2. Session Cookie (never trust IP!)
-    const secure = isSecureRequest(req, trustProxy);
+    const secure = isSecureRequest(req, opts, trustCfHeadersArg);
     const cookies = parseCookies(req);
     const rawSession = secure ? cookies.get('__Host-ma_session') : cookies.get('ma_session');
     if (rawSession && rawSession.length >= 32 && rawSession.length <= 128) {

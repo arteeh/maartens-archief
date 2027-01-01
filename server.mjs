@@ -9,6 +9,7 @@ import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import {
   openAuthDb,
+  isTrustedProxyPeer,
   getClientIp,
   normalizeIpBucket,
   extractRequestHostname,
@@ -51,6 +52,7 @@ const HOST = process.env.HOST || '127.0.0.1';
 const PORT = Number(process.env.PORT || 8450);
 const TRUST_PROXY = process.env.TRUST_PROXY === 'true';
 const TRUST_CF_HEADERS = process.env.TRUST_CF_HEADERS === 'true';
+const PROXY_OPTS = { trustProxy: TRUST_PROXY, trustCfHeaders: TRUST_CF_HEADERS };
 const HSTS_INCLUDE_SUBDOMAINS = process.env.HSTS_INCLUDE_SUBDOMAINS === 'true';
 
 const MAX_JSON_BODY_BYTES = 1 * 1024 * 1024;
@@ -275,7 +277,7 @@ function applySecurityHeaders(req, res, { isMedia = false } = {}) {
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
-  if (isSecureRequest(req, TRUST_PROXY)) {
+  if (isSecureRequest(req, PROXY_OPTS)) {
     res.setHeader(
       'Strict-Transport-Security',
       HSTS_INCLUDE_SUBDOMAINS ? 'max-age=31536000; includeSubDomains' : 'max-age=31536000'
@@ -465,6 +467,7 @@ async function serveFile(req, res, filePath, cacheControl = 'no-cache', extraHea
         res.writeHead(500, {
           'Content-Type': 'text/plain; charset=utf-8',
           'Cache-Control': 'private, no-store',
+          ...(extraHeaders.Vary ? { Vary: extraHeaders.Vary } : {}),
         });
         res.end('Internal server error');
       }
@@ -495,6 +498,7 @@ async function serveFile(req, res, filePath, cacheControl = 'no-cache', extraHea
         res.writeHead(500, {
           'Content-Type': 'text/plain; charset=utf-8',
           'Cache-Control': 'private, no-store',
+          ...(extraHeaders.Vary ? { Vary: extraHeaders.Vary } : {}),
         });
         res.end('Internal server error');
       } else if (!res.destroyed) {
@@ -1819,7 +1823,7 @@ function validateHttpUrl(raw, fieldName = 'source_url') {
 }
 
 function requireHttpsForAuth(req, res) {
-  const transportSecure = isTransportSecure(req, TRUST_PROXY);
+  const transportSecure = isTransportSecure(req, PROXY_OPTS);
   const reqHost = extractRequestHostname(req, TRUST_PROXY);
   if (!transportSecure && (process.env.COOKIE_SECURE === 'true' || !isLoopbackHost(reqHost))) {
     sendError(res, 403, 'HTTPS is required for authentication');
@@ -1871,10 +1875,10 @@ const server = http.createServer(async (req, res) => {
       applySecurityHeaders(req, res, { isMedia: true });
     }
 
-    const clientIp = getClientIp(req, { trustProxy: TRUST_PROXY, trustCfHeaders: TRUST_CF_HEADERS });
+    const clientIp = getClientIp(req, PROXY_OPTS);
     const clientIpBucket = normalizeIpBucket(clientIp);
-    const secureReq = isSecureRequest(req, TRUST_PROXY);
-    const reqAuth = auth.resolveRequestAuth(req, TRUST_PROXY);
+    const secureReq = isSecureRequest(req, PROXY_OPTS);
+    const reqAuth = auth.resolveRequestAuth(req, PROXY_OPTS);
     const role = reqAuth.role; // 'public' | 'reader' | 'admin'
     const mediaCacheControl = role === 'public' ? 'private, max-age=300' : 'private, no-store';
 
@@ -2263,8 +2267,9 @@ const server = http.createServer(async (req, res) => {
       if (role === 'public') {
         if (!(await applyPublicThrottle(publicApiThrottle, clientIpBucket, req, res))) return;
       }
-      const proto = isTransportSecure(req, TRUST_PROXY) ? 'https' : 'http';
-      const rawHost = String((TRUST_PROXY && req.headers['x-forwarded-host']) || req.headers.host || '').split(',')[0].trim();
+      const proto = isTransportSecure(req, PROXY_OPTS) ? 'https' : 'http';
+      const trustedPeer = TRUST_PROXY && isTrustedProxyPeer(req.socket?.remoteAddress);
+      const rawHost = String((trustedPeer && req.headers['x-forwarded-host']) || req.headers.host || '').split(',')[0].trim();
       const safeHost = /^[a-zA-Z0-9._:\-\[\]]+$/.test(rawHost) ? rawHost : '';
       const baseUrl = safeHost ? `${proto}://${safeHost}` : '';
       const buf = Buffer.from(JSON.stringify(buildOpenApiSpec({ baseUrl }), null, 2), 'utf8');
@@ -3983,7 +3988,7 @@ const server = http.createServer(async (req, res) => {
     if (method === 'GET' || method === 'HEAD') {
       const rel = pathname === '/' ? 'index.html' : pathname.slice(1);
       const target = safeResolve(PUBLIC_DIR, rel);
-      if (!target) { res.writeHead(403); res.end('Forbidden'); return; }
+      if (!target) { res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store' }); res.end('Forbidden'); return; }
       const isImmutableVendor = /^vendor\/pixi-[^/]+\.mjs$/.test(rel);
       const cacheControl = isImmutableVendor ? 'public, max-age=31536000, immutable' : 'no-cache';
       return await serveFile(req, res, target, cacheControl, {}, { compress: true });

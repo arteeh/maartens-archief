@@ -906,8 +906,8 @@ function placeHorizDescendantTree(tree, topY, baseX, nodes, marriageEdges, child
 // MODE 1: HOURGLASS (GENI FOCUS VIEW)
 // =========================================================================
 function layoutHourglass(graph, focusId, opts) {
-  const maxAnc = opts.maxAnc ?? 8;
-  const maxDesc = opts.maxDesc ?? 6;
+  const maxAnc = opts.maxAnc ?? 4;
+  const maxDesc = opts.maxDesc ?? 4;
   const showSiblings = opts.showSiblings ?? true;
 
   const nodes = [];
@@ -1039,8 +1039,8 @@ function shiftSubtreeX(nodes, marriageEdges, childEdges, dx) {
 }
 
 function layoutCompass(graph, focusId, opts) {
-  const maxAnc = opts.maxAnc ?? 8;
-  const maxDesc = opts.maxDesc ?? 6;
+  const maxAnc = opts.maxAnc ?? 4;
+  const maxDesc = opts.maxDesc ?? 4;
   const showSiblings = opts.showSiblings ?? true;
 
   const nodes = [];
@@ -1373,8 +1373,8 @@ function layoutCompass(graph, focusId, opts) {
 // Descendants ← Left | Focus (+ Spouse(s)) Col 0 | Ancestors → Right
 // =========================================================================
 function layoutHorizontal(graph, focusId, opts) {
-  const maxAnc = opts.maxAnc ?? 8;
-  const maxDesc = opts.maxDesc ?? 6;
+  const maxAnc = opts.maxAnc ?? 4;
+  const maxDesc = opts.maxDesc ?? 4;
 
   const nodes = [];
   const marriageEdges = [];
@@ -1489,7 +1489,7 @@ const FAN_RING_SPEC = [
 ];
 
 function layoutFan(graph, focusId, opts) {
-  const reqMax = Math.max(1, Math.min(7, opts.maxAnc ?? 6));
+  const reqMax = Math.max(1, Math.min(7, opts.maxAnc ?? 4));
   const startAngle = -Math.PI / 2 - (Math.PI * 2) / 3; // -210° (-7π/6)
   const sweep = (Math.PI * 4) / 3;                     // 240°
   const endAngle = startAngle + sweep;                 // +30° (+π/6)
@@ -1647,7 +1647,7 @@ function layoutFan(graph, focusId, opts) {
 // MODE 5: ANCESTORS ONLY
 // =========================================================================
 function layoutAncestors(graph, focusId, opts) {
-  const maxAnc = opts.maxAnc ?? 10;
+  const maxAnc = opts.maxAnc ?? 4;
   const nodes = [];
   const marriageEdges = [];
   const childEdges = [];
@@ -1680,7 +1680,7 @@ function layoutAncestors(graph, focusId, opts) {
 // MODE 6: DESCENDANTS ONLY
 // =========================================================================
 function layoutDescendants(graph, focusId, opts) {
-  const maxDesc = opts.maxDesc ?? 10;
+  const maxDesc = opts.maxDesc ?? 4;
   const nodes = [];
   const marriageEdges = [];
   const childEdges = [];

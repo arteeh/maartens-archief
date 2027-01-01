@@ -1,12 +1,12 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="nl" data-theme="light">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#f4f1ea">
   <meta name="application-name" content="Maartens Archief">
   <meta name="apple-mobile-web-app-title" content="Maartens Archief">
-  <title>Maartens Archief — Family Tree</title>
+  <title>Maartens Archief — Familieboom</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%232f6f6d%27/%3E%3Ctext x=%2716%27 y=%2722%27 text-anchor=%27middle%27 font-size=%2718%27 fill=%27white%27%3E%E2%9D%96%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="/styles.css">
 </head>
@@ -49,13 +49,13 @@
           <span class="brand-mark">❖</span>
           <span class="brand-name" data-i18n="app.brand">Maartens Archief</span>
         </button>
-        <span id="public-badge" class="public-badge hidden" data-i18n="toolbar.public_badge" data-i18n-title="toolbar.public_badge_title" title="Public archive view">Public Archive</span>
-        <span id="stats-pill" class="stats-pill" data-i18n="app.loading">Loading…</span>
+        <span id="public-badge" class="public-badge hidden" data-i18n="toolbar.public_badge" data-i18n-title="toolbar.public_badge_title" title="Openbare archiefweergave">Openbaar archief</span>
+        <span id="stats-pill" class="stats-pill" data-i18n="app.loading">Laden…</span>
       </div>
 
       <div class="search-wrap">
         <span class="search-icon" aria-hidden="true">⌕</span>
-        <input id="search-input" type="search" placeholder="Search person, maiden name, place, year… (/)" data-i18n-placeholder="toolbar.search_placeholder" autocomplete="off">
+        <input id="search-input" type="search" placeholder="Zoek persoon, meisjesnaam, plaats, jaar… (/)" data-i18n-placeholder="toolbar.search_placeholder" autocomplete="off">
         <button type="button" id="search-clear-btn" class="search-clear-btn hidden" title="Clear search" data-i18n-title="toolbar.search_clear_title" aria-label="Clear search">✕</button>
         <div id="search-results" class="search-results hidden"></div>
       </div>
@@ -76,31 +76,31 @@
         <div class="topbar-group mode-group">
           <span class="mobile-section-label" data-i18n="toolbar.view_mode_label">Tree view</span>
           <div class="segmented" id="mode-switcher" role="tablist">
-            <button type="button" class="seg-btn active" data-mode="hourglass" data-i18n="toolbar.mode_hourglass" data-i18n-title="toolbar.mode_hourglass_title" title="Vertical focus view: ancestors + spouses + siblings + descendants (1)">Focus</button>
-            <button type="button" class="seg-btn" data-mode="compass" data-i18n="toolbar.mode_compass" data-i18n-title="toolbar.mode_compass_title" title="Compass view: paternal ← | maternal → | siblings ↑ | descendants ↓ (2)">Compass</button>
-            <button type="button" class="seg-btn" data-mode="horizontal" data-i18n="toolbar.mode_horizontal" data-i18n-title="toolbar.mode_horizontal_title" title="90° widescreen pedigree: descendants ← | focus | ancestors → (3)">Horizontal</button>
-            <button type="button" class="seg-btn" data-mode="fan" data-i18n="toolbar.mode_fan" data-i18n-title="toolbar.mode_fan_title" title="Concentric ancestor fan sunburst chart (4)">Fan</button>
-            <button type="button" class="seg-btn seg-btn-mobile-only" data-mode="ancestors" data-i18n="toolbar.mode_ancestors" data-i18n-title="toolbar.mode_ancestors_title" title="Upward pedigree chart (5)">Ancestors</button>
-            <button type="button" class="seg-btn seg-btn-mobile-only" data-mode="descendants" data-i18n="toolbar.mode_descendants" data-i18n-title="toolbar.mode_descendants_title" title="Downward descendant chart (6)">Descendants</button>
+            <button type="button" class="seg-btn active" data-mode="hourglass" data-i18n="toolbar.mode_hourglass" data-i18n-title="toolbar.mode_hourglass_title" title="Verticale focusweergave: voorouders + partners + broers/zussen + nakomelingen (1)">Focus</button>
+            <button type="button" class="seg-btn" data-mode="compass" data-i18n="toolbar.mode_compass" data-i18n-title="toolbar.mode_compass_title" title="Kompasweergave: vaderskant ← | moederskant → | broers/zussen ↑ | nakomelingen ↓ (2)">Kompas</button>
+            <button type="button" class="seg-btn" data-mode="horizontal" data-i18n="toolbar.mode_horizontal" data-i18n-title="toolbar.mode_horizontal_title" title="90° breedbeeld stamboom: nakomelingen ← | focus | voorouders → (3)">Horizontaal</button>
+            <button type="button" class="seg-btn" data-mode="fan" data-i18n="toolbar.mode_fan" data-i18n-title="toolbar.mode_fan_title" title="Concentrische kwartierstaat-waaier (4)">Waaier</button>
+            <button type="button" class="seg-btn seg-btn-mobile-only" data-mode="ancestors" data-i18n="toolbar.mode_ancestors" data-i18n-title="toolbar.mode_ancestors_title" title="Kwartierstaat omhoog (5)">Voorouders</button>
+            <button type="button" class="seg-btn seg-btn-mobile-only" data-mode="descendants" data-i18n="toolbar.mode_descendants" data-i18n-title="toolbar.mode_descendants_title" title="Parenteel omlaag (6)">Nakomelingen</button>
             <div class="mode-more-wrap" id="mode-more-wrap">
-              <button type="button" class="seg-btn mode-more-btn" id="btn-mode-more" aria-haspopup="menu" aria-expanded="false" data-i18n-title="toolbar.mode_more_title" title="More tree views (Ancestors, Descendants)">
-                <span id="mode-more-label" data-i18n="toolbar.mode_more">More</span>
+              <button type="button" class="seg-btn mode-more-btn" id="btn-mode-more" aria-haspopup="menu" aria-expanded="false" data-i18n-title="toolbar.mode_more_title" title="Meer weergaven (Voorouders, Nakomelingen)">
+                <span id="mode-more-label" data-i18n="toolbar.mode_more">Meer</span>
                 <span class="mode-more-caret" aria-hidden="true">▾</span>
               </button>
               <div id="mode-more-menu" class="mode-more-menu hidden" role="menu">
                 <button type="button" class="mode-more-item" data-mode="ancestors" role="menuitem">
                   <span class="mode-more-icon" aria-hidden="true">↑</span>
                   <span class="mode-more-text">
-                    <strong data-i18n="toolbar.mode_ancestors">Ancestors</strong>
-                    <small data-i18n="toolbar.mode_ancestors_short">Upward pedigree</small>
+                    <strong data-i18n="toolbar.mode_ancestors">Voorouders</strong>
+                    <small data-i18n="toolbar.mode_ancestors_short">Kwartierstaat omhoog</small>
                   </span>
                   <kbd class="mode-kbd">5</kbd>
                 </button>
                 <button type="button" class="mode-more-item" data-mode="descendants" role="menuitem">
                   <span class="mode-more-icon" aria-hidden="true">↓</span>
                   <span class="mode-more-text">
-                    <strong data-i18n="toolbar.mode_descendants">Descendants</strong>
-                    <small data-i18n="toolbar.mode_descendants_short">Downward lineage</small>
+                    <strong data-i18n="toolbar.mode_descendants">Nakomelingen</strong>
+                    <small data-i18n="toolbar.mode_descendants_short">Parenteel omlaag</small>
                   </span>
                   <kbd class="mode-kbd">6</kbd>
                 </button>
@@ -108,32 +108,32 @@
             </div>
           </div>
 
-          <button type="button" id="btn-connect" class="btn-connect" data-i18n-title="connect.btn_title" title="Compare 2 or more people and visualize how they connect">
+          <button type="button" id="btn-connect" class="btn-connect" data-i18n-title="connect.btn_title" title="Vergelijk 2 of meer personen en zie hoe ze verbonden zijn">
             <span class="btn-connect-icon" aria-hidden="true">⇄</span>
-            <span class="btn-connect-label" data-i18n="connect.btn">Connect</span>
+            <span class="btn-connect-label" data-i18n="connect.btn">Verbinden</span>
           </button>
 
-          <label class="depth-control" id="depth-wrap" title="Generations shown" data-i18n-title="toolbar.gen_title">
+          <label class="depth-control" id="depth-wrap" title="Aantal generaties" data-i18n-title="toolbar.gen_title">
             <span class="depth-label-short" data-i18n="toolbar.gen_label">Gen</span>
-            <span class="depth-label-full" data-i18n="toolbar.generations_label">Generations</span>
+            <span class="depth-label-full" data-i18n="toolbar.generations_label">Generaties</span>
             <select id="depth-select">
               <option value="3">3</option>
-              <option value="4">4</option>
+              <option value="4" selected>4</option>
               <option value="5">5</option>
               <option value="6">6</option>
-              <option value="8" selected>8</option>
-              <option value="15" data-i18n="toolbar.gen_all">All</option>
+              <option value="8">8</option>
+              <option value="15" data-i18n="toolbar.gen_all">Alle</option>
             </select>
           </label>
         </div>
 
         <div class="topbar-group action-group">
-          <span class="mobile-section-label" data-i18n="toolbar.actions_label">Navigation &amp; display</span>
+          <span class="mobile-section-label" data-i18n="toolbar.actions_label">Navigatie &amp; weergave</span>
           <div class="action-buttons-row">
-            <button id="btn-back" class="icon-btn" title="Previous focus" data-i18n-title="toolbar.back_title" disabled>←</button>
-            <button id="btn-forward" class="icon-btn" title="Next focus" data-i18n-title="toolbar.forward_title" disabled>→</button>
-            <button id="btn-refresh" class="icon-btn" title="Reload from SQLite database" data-i18n-title="toolbar.refresh_title">↻</button>
-            <button id="btn-lang" class="icon-btn lang-btn" title="Switch interface language (English / Nederlands)" data-i18n-title="toolbar.lang_title">EN</button>
+            <button id="btn-back" class="icon-btn" title="Vorige focus" data-i18n-title="toolbar.back_title" disabled>←</button>
+            <button id="btn-forward" class="icon-btn" title="Volgende focus" data-i18n-title="toolbar.forward_title" disabled>→</button>
+            <button id="btn-refresh" class="icon-btn" title="Herladen uit SQLite-database" data-i18n-title="toolbar.refresh_title">↻</button>
+            <button id="btn-lang" class="icon-btn lang-btn" title="Taal wisselen (English / Nederlands)" data-i18n-title="toolbar.lang_title">NL</button>
             <button id="btn-theme" class="icon-btn" title="Toggle light/dark theme" data-i18n-title="toolbar.theme_title">◐</button>
           </div>
         </div>
@@ -148,7 +148,7 @@
               <span aria-hidden="true">🛡</span>
               <span class="btn-privacy-text" data-i18n="toolbar.privacy_btn">Privacy (AVG)</span>
             </button>
-            <button type="button" id="btn-sign-in" class="btn-sign-in hidden" data-i18n="toolbar.sign_in" data-i18n-title="toolbar.sign_in_title" title="Sign in">Sign in</button>
+            <button type="button" id="btn-sign-in" class="btn-sign-in hidden" data-i18n="toolbar.sign_in" data-i18n-title="toolbar.sign_in_title" title="Inloggen">Inloggen</button>
             <div class="user-menu-wrap hidden" id="user-menu-wrap">
               <button type="button" id="btn-user-menu" class="user-chip-btn" aria-expanded="false" aria-haspopup="menu">
                 <span class="user-chip-name" id="user-chip-name"></span>
@@ -173,7 +173,7 @@
       <span class="focus-label" data-i18n="focus.label">Focus:</span>
       <strong id="focus-name">—</strong>
       <span id="visible-count" class="visible-count"></span>
-      <button type="button" id="focus-privacy-pill" class="focus-privacy-pill hidden" data-i18n="toolbar.public_badge" data-i18n-title="toolbar.privacy_title">Public Archive</button>
+      <button type="button" id="focus-privacy-pill" class="focus-privacy-pill hidden" data-i18n="toolbar.public_badge" data-i18n-title="toolbar.privacy_title">Openbaar archief</button>
     </div>
 
     <!-- Multi-Person Compare / Connect Pill Bar -->

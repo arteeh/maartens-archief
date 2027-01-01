@@ -20,8 +20,9 @@ services:
       NODE_OPTIONS: "--max-old-space-size=320"
       MAX_CROP_CACHE_MB: "128"
       TRUST_PROXY: "true"
-      # Set to "true" ONLY when all external traffic passes through Cloudflare Tunnel
-      TRUST_CF_HEADERS: "false"
+      # Trust CF-Connecting-IP / CF-Visitor from trusted local/container proxy peers
+      # (falls back to X-Forwarded-For / X-Forwarded-Proto for non-CF proxies such as Tailscale)
+      TRUST_CF_HEADERS: "true"
       # Set to "true" only if all sibling subdomains also serve HTTPS
       HSTS_INCLUDE_SUBDOMAINS: "false"
     read_only: true
@@ -30,7 +31,9 @@ services:
     cpus: 1
     mem_limit: 512m
     # Disables container swap (Docker Compose). Note: podman-compose 1.6.0 ignores memswap_limit;
-    # run `podman update --memory 512m --memory-swap 512m family-tree` after `podman compose up -d --build`.
+    # after `podman compose up -d --build`, run:
+    #   podman update --memory 512m --memory-swap 512m family-tree
+    #   podman update --memory 128m --memory-swap 128m family-tree-cloudflared
     memswap_limit: 512m
     pids_limit: 128
     cap_drop: [ALL]
@@ -42,3 +45,21 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
+
+  cloudflared:
+    container_name: family-tree-cloudflared
+    image: docker.io/cloudflare/cloudflared:latest
+    command: ["tunnel", "--no-autoupdate", "run", "--token-file", "/run/secrets/cloudflared.token"]
+    volumes:
+      - ./credentials/cloudflared.token:/run/secrets/cloudflared.token:ro,Z
+    depends_on:
+      - family-tree
+    restart: always
+    cpus: 0.5
+    mem_limit: 128m
+    memswap_limit: 128m
+    read_only: true
+    pids_limit: 128
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
