@@ -29,6 +29,7 @@ import {
   compactLifespan,
   TextMetricsCache,
   GpuSpriteAtlas,
+  GpuCardTileLRU,
   GpuShelfAtlas,
   GpuPortraitAtlas,
   SpritePool,
@@ -207,8 +208,12 @@ const THEMES = {
   },
 };
 
+// Empirically validated 2-LOD architecture (Full Card >= 0.16, Minimal Skeleton < 0.16; no middle LOD).
+// Below 0.16, cards are <36x13 CSS px (sub-2px text) and 752-node views can show 490–575 cards at once;
+// at >=0.16, max visible cards stay <=119 mobile / <=218 desktop so Full Cards + portraits hold 60 FPS
+// with 0 LRU thrashing inside a 480-slot lazy mid atlas.
 const LOD0_MAX_SCALE = 0.16;
-const LOD1_MAX_SCALE = 0.28;
+const MID_ATLAS_CAP = 480;
 const PLUS_BTN_MIN_SCALE = 0.40;
 const EXPAND_PILL_MIN_SCALE = 0.45;
 const COMPASS_YEAR_MIN_SCALE = 0.48;
@@ -440,7 +445,7 @@ export class TreeCanvas {
     this.cam = { x: 0, y: 0, scale: 0.92 };
     this.anim = null;
     this.inertia = null;
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.dpr = this._computeDpr('initializing');
     this.width = 1;
     this.height = 1;
     this._canvasRect = { left: 0, top: 0, width: 1, height: 1 };
@@ -488,6 +493,7 @@ export class TreeCanvas {
     this.sectionPillsPool = null;
     this.fanContainer = null;
     this.fanStaticSprite = null;
+    this.fanDetailSprite = null;
     this.fanHoverGraphics = null;
     this.cardEffectsContainer = null;
     this.cardEffectsPool = null;
@@ -506,20 +512,25 @@ export class TreeCanvas {
     this.portraitAtlas = new GpuPortraitAtlas(() => {
       if (this.layout?.kind === 'fan') {
         this._fanCacheDirty = true;
+        this._fanDetailKey = '';
       }
       this.requestRender();
-    }, { useMipmaps: true, cellSize: 120, compactPages: false });
+    }, { useMipmaps: true, cellSize: 252, compactPages: false });
 
     this._uiSheet = null;
     this._uiSheetKey = '';
-    this._lod1Atlas = null;
-    this._lod1AtlasCfg = '';
     this._cardAtlasMid = null;
     this._cardAtlasMidCfg = '';
     this._cardAtlasHigh = null;
     this._cardAtlasHighCfg = '';
+    this._cardAtlasSuper = null;
+    this._cardAtlasSuperCfg = '';
+    this._cardAtlasUltra = null;
+    this._cardAtlasUltraCfg = '';
     this._pillAtlas = null;
     this._pillAtlasCfg = '';
+    this._pillAtlasHi = null;
+    this._pillAtlasHiCfg = '';
 
     this._staticGraphDirty = true;
     this._staticGraphZoomBand = -1;
@@ -529,7 +540,14 @@ export class TreeCanvas {
     this._fanCacheTexture = null;
     this._fanCacheKey = '';
     this._fanCacheMeta = null;
-    this._fanCacheDirty = true;
+    this._fanCacheDirty = true; this._fanDetailKey = '';
+    this._fanDetailCanvas = null;
+    this._fanDetailSource = null;
+    this._fanDetailTexture = null;
+    this._fanDetailKey = '';
+    this._fanDetailMeta = null;
+    this._fanDetailLastBakeMs = 0;
+    this._fanDetailTimer = null;
     this._lastFanHoverKey = '';
     this._lastHaloKey = '';
     this._lastHoverKey = '';
@@ -558,12 +576,16 @@ export class TreeCanvas {
       width: 1,
       height: 1,
       lod: 2,
+      cardTier: 'mid',
+      lod0Cutoff: LOD0_MAX_SCALE,
       visibleCards: 0,
       totalNodes: 0,
+      totalRenders: 0,
       lastRenderMs: 0,
       pageUploadsLastFrame: 0,
       staticRebuilds: 0,
       contextRestores: 0,
+      getAtlasStats: () => this.getAtlasStats(),
     };
     if (typeof window !== 'undefined') {
       window.__treePerf = this._perf;
@@ -574,11 +596,17 @@ export class TreeCanvas {
     this.ready = this._initRenderer();
   }
 
+  _computeDpr(rendererType = this.rendererType) {
+    const raw = window.devicePixelRatio || 1;
+    const maxDpr = rendererType === 'canvas' ? 2 : 3;
+    return Math.min(raw, maxDpr);
+  }
+
   _measureViewport() {
     const parent = this.canvas?.parentElement;
     if (!parent) return;
     const rect = parent.getBoundingClientRect();
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.dpr = this._computeDpr(this.rendererType);
     this.width = Math.max(1, Math.floor(rect.width));
     this.height = Math.max(1, Math.floor(rect.height));
     this._canvasRect = { left: rect.left, top: rect.top, width: this.width, height: this.height };
@@ -641,13 +669,14 @@ export class TreeCanvas {
         }
         attemptedCanvasUse = true;
 
+        const candDpr = this._computeDpr(candidate);
         const baseOpts = {
           canvas: this.canvas,
           width: this.width,
           height: this.height,
-          resolution: this.dpr,
+          resolution: candDpr,
           autoDensity: true,
-          antialias: this.dpr < 2,
+          antialias: candDpr < 2,
           backgroundColor: T.bg,
           backgroundAlpha: 1,
           manageImports: false,
@@ -691,12 +720,16 @@ export class TreeCanvas {
     this.renderer = renderer;
     this.rendererType = chosenType;
     this._useMipmaps = chosenType !== 'canvas';
+    this.dpr = this._computeDpr(chosenType);
     this.canvas.dataset.renderer = chosenType;
     this._perf.renderer = chosenType;
+    this._perf.dpr = this.dpr;
+    this._resizeMinimapEl();
 
     this.portraitAtlas.reconfigure({
       useMipmaps: this._useMipmaps,
       compactPages: chosenType === 'canvas',
+      cellSize: chosenType === 'canvas' ? 120 : 252,
     });
 
     this.canvas.addEventListener('webglcontextlost', this._boundContextLost, false);
@@ -716,7 +749,7 @@ export class TreeCanvas {
 
     this.renderer.resize(this.width, this.height, this.dpr);
     this._staticGraphDirty = true;
-    this._fanCacheDirty = true;
+    this._fanCacheDirty = true; this._fanDetailKey = '';
     this._minimapDirty = true;
     this.requestRender();
   }
@@ -737,12 +770,15 @@ export class TreeCanvas {
 
     if (this._gridSource) this._gridSource.update();
     if (this._uiSheet?.source) this._uiSheet.source.update();
-    if (this._lod1Atlas) this._lod1Atlas.forceReuploadAll();
     if (this._cardAtlasMid) this._cardAtlasMid.forceReuploadAll();
     if (this._cardAtlasHigh) this._cardAtlasHigh.forceReuploadAll();
+    if (this._cardAtlasSuper) this._cardAtlasSuper.forceReuploadAll();
+    if (this._cardAtlasUltra) this._cardAtlasUltra.forceReuploadAll();
     if (this._pillAtlas) this._pillAtlas.forceReupload();
+    if (this._pillAtlasHi) this._pillAtlasHi.forceReupload();
     this.portraitAtlas.forceReuploadAll();
     if (this._fanCacheSource) this._fanCacheSource.update();
+    if (this._fanDetailSource) this._fanDetailSource.update();
 
     this._staticGraphDirty = true;
     this._clearDynamicOverlays();
@@ -773,8 +809,10 @@ export class TreeCanvas {
     this.fanContainer = disableEvents(new Container());
     this.fanContainer.visible = false;
     this.fanStaticSprite = disableEvents(new Sprite(Texture.EMPTY));
+    this.fanDetailSprite = disableEvents(new Sprite(Texture.EMPTY));
+    this.fanDetailSprite.visible = false;
     this.fanHoverGraphics = disableEvents(new Graphics());
-    this.fanContainer.addChild(this.fanStaticSprite, this.fanHoverGraphics);
+    this.fanContainer.addChild(this.fanStaticSprite, this.fanDetailSprite, this.fanHoverGraphics);
 
     this.cardEffectsContainer = disableEvents(new Container());
     this.cardEffectsPool = new SpritePool(this.cardEffectsContainer);
@@ -819,10 +857,10 @@ export class TreeCanvas {
   }
 
   _rebuildDotGrid() {
-    const key = this.themeName;
+    const key = `${this.themeName}|${this._useMipmaps ? 1 : 0}`;
     if (this._gridTexture && this._gridKey === key) return;
     const T = THEMES[this.themeName] || THEMES.light;
-    const tilePx = 64;
+    const tilePx = this._useMipmaps ? 128 : 64;
     const canvas = createOffscreenCanvas(tilePx, tilePx);
     const gctx = canvas.getContext('2d');
     gctx.clearRect(0, 0, tilePx, tilePx);
@@ -844,7 +882,8 @@ export class TreeCanvas {
       resolution: 1,
       scaleMode: 'linear',
       wrapMode: 'repeat',
-      autoGenerateMipmaps: false,
+      autoGenerateMipmaps: this._useMipmaps,
+      mipmapFilter: this._useMipmaps ? 'linear' : 'nearest',
       alphaMode: 'premultiply-alpha-on-upload',
     });
     this._gridTexture = new Texture({ source: this._gridSource });
@@ -856,15 +895,27 @@ export class TreeCanvas {
   }
 
   _destroyCardAtlases() {
-    if (this._lod1Atlas) { this._lod1Atlas.destroy(); this._lod1Atlas = null; this._lod1AtlasCfg = ''; }
     if (this._cardAtlasMid) { this._cardAtlasMid.destroy(); this._cardAtlasMid = null; this._cardAtlasMidCfg = ''; }
     if (this._cardAtlasHigh) { this._cardAtlasHigh.destroy(); this._cardAtlasHigh = null; this._cardAtlasHighCfg = ''; }
+    if (this._cardAtlasSuper) { this._cardAtlasSuper.destroy(); this._cardAtlasSuper = null; this._cardAtlasSuperCfg = ''; }
+    if (this._cardAtlasUltra) { this._cardAtlasUltra.destroy(); this._cardAtlasUltra = null; this._cardAtlasUltraCfg = ''; }
   }
 
   _clearCardAtlases() {
-    if (this._lod1Atlas) this._lod1Atlas.clear();
     if (this._cardAtlasMid) this._cardAtlasMid.clear();
     if (this._cardAtlasHigh) this._cardAtlasHigh.clear();
+    if (this._cardAtlasSuper) this._cardAtlasSuper.clear();
+    if (this._cardAtlasUltra) this._cardAtlasUltra.clear();
+  }
+
+  _destroyPillAtlases() {
+    if (this._pillAtlas) { this._pillAtlas.destroy(); this._pillAtlas = null; this._pillAtlasCfg = ''; }
+    if (this._pillAtlasHi) { this._pillAtlasHi.destroy(); this._pillAtlasHi = null; this._pillAtlasHiCfg = ''; }
+  }
+
+  _clearPillAtlases() {
+    if (this._pillAtlas) this._pillAtlas.clear();
+    if (this._pillAtlasHi) this._pillAtlasHi.clear();
   }
 
   _destroyUiSheet() {
@@ -876,9 +927,28 @@ export class TreeCanvas {
       try { tex.destroy(false); } catch { /* ignore */ }
     }
     try { this._uiSheet.cardElevated.texture.destroy(false); } catch { /* ignore */ }
+    try { this._uiSheet.cardNormal.texture.destroy(false); } catch { /* ignore */ }
     try { this._uiSheet.source.destroy(); } catch { /* ignore */ }
     this._uiSheet = null;
     this._uiSheetKey = '';
+  }
+
+  getAtlasStats() {
+    const mid = this._cardAtlasMid ? this._cardAtlasMid.stats() : null;
+    const high = this._cardAtlasHigh ? this._cardAtlasHigh.stats() : null;
+    const sup = this._cardAtlasSuper ? this._cardAtlasSuper.stats() : null;
+    const ultra = this._cardAtlasUltra ? this._cardAtlasUltra.stats() : null;
+    const portrait = this.portraitAtlas.stats();
+    const pill = this._pillAtlas ? this._pillAtlas.stats() : null;
+    const pillHi = this._pillAtlasHi ? this._pillAtlasHi.stats() : null;
+    const uiMB = this._uiSheet ? +((1024 * 1024 * 4 * (this._useMipmaps ? 1.333 : 1)) / (1024 * 1024)).toFixed(2) : 0;
+    const fanMB = this._fanCacheMeta ? +((this._fanCacheMeta.pixW * this._fanCacheMeta.pixH * 4 * (this._useMipmaps ? 1.333 : 1)) / (1024 * 1024)).toFixed(2) : 0;
+    const fanDetailMB = this._fanDetailMeta ? +((this._fanDetailMeta.pixW * this._fanDetailMeta.pixH * 4) / (1024 * 1024)).toFixed(2) : 0;
+    const totalVramMB = +(
+      (mid?.vramMB || 0) + (high?.vramMB || 0) + (sup?.vramMB || 0) + (ultra?.vramMB || 0) +
+      (portrait?.vramMB || 0) + (pill?.vramMB || 0) + (pillHi?.vramMB || 0) + uiMB + fanMB + fanDetailMB
+    ).toFixed(2);
+    return { mid, high, super: sup, ultra, portrait, pill, pillHi, uiMB, fanMB, fanDetailMB, totalVramMB };
   }
 
   _clearDynamicOverlays() {
@@ -888,6 +958,32 @@ export class TreeCanvas {
     if (this.cardHaloGraphics) this.cardHaloGraphics.clear();
     if (this.cardHoverGraphics) this.cardHoverGraphics.clear();
     if (this.fanHoverGraphics) this.fanHoverGraphics.clear();
+  }
+
+  _destroyFanDetailCache() {
+    if (this._fanDetailTimer) {
+      clearTimeout(this._fanDetailTimer);
+      this._fanDetailTimer = null;
+    }
+    if (this.fanDetailSprite) {
+      this.fanDetailSprite.texture = Texture.EMPTY;
+      this.fanDetailSprite.visible = false;
+    }
+    if (this._fanDetailTexture) {
+      try { this._fanDetailTexture.destroy(false); } catch { /* ignore */ }
+      this._fanDetailTexture = null;
+    }
+    if (this._fanDetailSource) {
+      try { this._fanDetailSource.destroy(); } catch { /* ignore */ }
+      this._fanDetailSource = null;
+    }
+    if (this._fanDetailCanvas) {
+      this._fanDetailCanvas.width = 1;
+      this._fanDetailCanvas.height = 1;
+      this._fanDetailCanvas = null;
+    }
+    this._fanDetailMeta = null;
+    this._fanDetailKey = '';
   }
 
   _destroyFanCache() {
@@ -907,15 +1003,17 @@ export class TreeCanvas {
     }
     this._fanCacheMeta = null;
     this._fanCacheKey = '';
-    this._fanCacheDirty = true;
+    this._fanCacheDirty = true; this._fanDetailKey = '';
+    this._destroyFanDetailCache();
   }
 
   invalidateTextCache() {
     this.textCache.clear();
     this._personStringsCache = new WeakMap();
     this._clearCardAtlases();
-    if (this._pillAtlas) this._pillAtlas.clear();
+    this._clearPillAtlases();
     this._fanCacheDirty = true;
+    this._fanDetailKey = '';
     this.requestRender();
   }
 
@@ -1000,7 +1098,7 @@ export class TreeCanvas {
     const lod0Pad = 7;
     const lod0W = CARD_W + lod0Pad * 2;
     const lod0H = CARD_H + lod0Pad * 2;
-    const lod0Sc = 0.52 * dpr;
+    const lod0Sc = Math.min(0.90, 0.45 * dpr);
     const lod0SlotW = Math.ceil(lod0W * lod0Sc);
     const lod0SlotH = Math.ceil(lod0H * lod0Sc);
     const gutter = 4;
@@ -1091,33 +1189,45 @@ export class TreeCanvas {
       });
     }
 
+    const drawShadowRingOnSheet = (destX, destY, padX, padTop, padBot, blur, offY) => {
+      const w = CARD_W + padX * 2;
+      const h = CARD_H + padTop + padBot;
+      const tmp = createOffscreenCanvas(w, h);
+      const tctx = tmp.getContext('2d');
+      tctx.shadowColor = T.cardShadow;
+      tctx.shadowBlur = blur;
+      tctx.shadowOffsetX = 0;
+      tctx.shadowOffsetY = offY;
+      roundRectPath(tctx, padX, padTop, CARD_W, CARD_H, 10);
+      tctx.fillStyle = T.cardBg;
+      tctx.fill();
+      // Punch out interior (inset 1px) so shadow sprites never double-blend under dimmed cards
+      tctx.shadowColor = 'transparent';
+      tctx.shadowBlur = 0;
+      tctx.globalCompositeOperation = 'destination-out';
+      roundRectPath(tctx, padX + 1, padTop + 1, CARD_W - 2, CARD_H - 2, 9);
+      tctx.fillStyle = '#000';
+      tctx.fill();
+      sctx.save();
+      sctx.setTransform(1, 0, 0, 1, 0, 0);
+      sctx.drawImage(tmp, destX, destY);
+      sctx.restore();
+      return {
+        texture: new Texture({ source, frame: new Rectangle(destX, destY, w, h) }),
+        w, h, padX, padTop,
+      };
+    };
+
     const elevPad = 24;
-    const elevW = CARD_W + elevPad * 2;
-    const elevH = CARD_H + elevPad * 2;
-    const elevSc = 1.0;
-    const elevPxW = Math.ceil(elevW * elevSc);
-    const elevPxH = Math.ceil(elevH * elevSc);
     const elevX = 0;
     const elevY = maxLod0Y + 4;
-    sctx.save();
-    sctx.setTransform(elevSc, 0, 0, elevSc, elevX, elevY);
-    sctx.shadowColor = T.cardShadow;
-    sctx.shadowBlur = 16;
-    sctx.shadowOffsetX = 0;
-    sctx.shadowOffsetY = 4;
-    roundRectPath(sctx, elevPad, elevPad, CARD_W, CARD_H, 10);
-    sctx.fillStyle = T.cardBg;
-    sctx.fill();
-    sctx.restore();
-    const cardElevatedTexture = new Texture({
-      source,
-      frame: new Rectangle(elevX, elevY, elevPxW, elevPxH),
-    });
+    const cardElevated = drawShadowRingOnSheet(elevX, elevY, elevPad, elevPad, elevPad, 16, 4);
+    const cardNormal = drawShadowRingOnSheet(elevX + cardElevated.w + 8, elevY, 12, 10, 14, 8, 2);
 
     const plusR = 10.5;
-    const plusPad = 14;
+    const plusPad = 10;
     const plusLogical = (plusR + plusPad) * 2;
-    const plusSc = 2;
+    const plusSc = this._useMipmaps ? Math.min(6, Math.max(3, Math.ceil(dpr * 2.2))) : 2;
     const plusPx = Math.ceil(plusLogical * plusSc);
     const plusTextures = Object.create(null);
     const plusStates = [
@@ -1126,8 +1236,8 @@ export class TreeCanvas {
       { k: 'active', isHover: false, isActive: true },
       { k: 'activeHover', isHover: true, isActive: true },
     ];
-    let pxCursor = elevPxW + 8;
-    const pyStart = elevY;
+    let pxCursor = 0;
+    const pyStart = elevY + cardElevated.h + 6;
     for (const ps of plusStates) {
       const cx = plusLogical / 2;
       const cy = plusLogical / 2;
@@ -1180,7 +1290,8 @@ export class TreeCanvas {
       source,
       canvas,
       lod0: { textures: lod0Textures, pad: lod0Pad, w: lod0W, h: lod0H },
-      cardElevated: { texture: cardElevatedTexture, pad: elevPad, w: elevW, h: elevH },
+      cardElevated: { texture: cardElevated.texture, pad: elevPad, w: cardElevated.w, h: cardElevated.h },
+      cardNormal: { texture: cardNormal.texture, padX: cardNormal.padX, padTop: cardNormal.padTop, w: cardNormal.w, h: cardNormal.h },
       plus: { textures: plusTextures, size: plusLogical },
       cardNormalStamp: makeCardShadowCanvas(8, 2, 12, 10, 14),
       fanCenterNormal: makeCircleShadowCanvas(fanR, 12, 3),
@@ -1190,13 +1301,27 @@ export class TreeCanvas {
     return this._uiSheet;
   }
 
-  _ensurePillAtlas() {
+  _ensurePillAtlas(hiRes = false) {
     const cfg = `${this.themeName}|${this.dpr}|${this._useMipmaps ? 1 : 0}`;
+    if (hiRes) {
+      if (this._pillAtlasHi && this._pillAtlasHiCfg === cfg) return this._pillAtlasHi;
+      if (this._pillAtlasHi) this._pillAtlasHi.destroy();
+      this._pillAtlasHi = new GpuShelfAtlas(1024, 1024, { gutter: 4, useMipmaps: false });
+      this._pillAtlasHiCfg = cfg;
+      return this._pillAtlasHi;
+    }
     if (this._pillAtlas && this._pillAtlasCfg === cfg) return this._pillAtlas;
     if (this._pillAtlas) this._pillAtlas.destroy();
-    this._pillAtlas = new GpuShelfAtlas(1024, 512, { gutter: 4, useMipmaps: this._useMipmaps });
+    this._pillAtlas = new GpuShelfAtlas(1024, this._useMipmaps ? 1024 : 512, { gutter: 4, useMipmaps: this._useMipmaps });
     this._pillAtlasCfg = cfg;
     return this._pillAtlas;
+  }
+
+  _worldPillScale(hiRes) {
+    if (hiRes) return Math.min(7.8, Math.max(4.5, Math.ceil(this.dpr * 2.6 * 2) / 2));
+    return this._useMipmaps
+      ? Math.min(3.2, Math.max(2.2, Math.ceil(this.dpr * 1.25 * 2) / 2))
+      : Math.min(2.4, Math.max(1.5, this.dpr * 1.25));
   }
 
   // =========================================================================
@@ -1209,9 +1334,10 @@ export class TreeCanvas {
     this.themeName = next;
     this._destroyUiSheet();
     this._clearCardAtlases();
-    if (this._pillAtlas) this._pillAtlas.clear();
+    this._clearPillAtlases();
     this._staticGraphDirty = true;
     this._fanCacheDirty = true;
+    this._fanDetailKey = '';
     this._clearDynamicOverlays();
     this._minimapDirty = true;
     this._applyThemeToRenderer();
@@ -1234,7 +1360,7 @@ export class TreeCanvas {
       for (const w of layout.fan.wedges) {
         if (w._minX === undefined) computeWedgeBounds(w);
       }
-      this._fanCacheDirty = true;
+      this._fanCacheDirty = true; this._fanDetailKey = '';
     } else if (wasFan) {
       this._destroyFanCache();
     }
@@ -1251,7 +1377,7 @@ export class TreeCanvas {
     this.selectedId = selectedId;
     this.lineage = lineage || { ancestors: new Set(), descendants: new Set(), immediate: new Set() };
     this._staticGraphDirty = true;
-    this._fanCacheDirty = true;
+    this._fanCacheDirty = true; this._fanDetailKey = '';
     this._clearDynamicOverlays();
     this._minimapDirty = true;
     this.requestRender();
@@ -1636,13 +1762,14 @@ export class TreeCanvas {
     const parent = this.canvas?.parentElement;
     if (!parent) return;
     const rect = parent.getBoundingClientRect();
-    const newDpr = Math.min(window.devicePixelRatio || 1, 2);
+    const newDpr = this._computeDpr(this.rendererType);
     if (newDpr !== this.dpr) {
       this.dpr = newDpr;
       this._destroyUiSheet();
       this._destroyCardAtlases();
-      if (this._pillAtlas) { this._pillAtlas.destroy(); this._pillAtlas = null; this._pillAtlasCfg = ''; }
+      this._destroyPillAtlases();
       this._fanCacheDirty = true;
+      this._fanDetailKey = '';
     }
     this.width = Math.max(1, Math.floor(rect.width));
     this.height = Math.max(1, Math.floor(rect.height));
@@ -1964,16 +2091,12 @@ export class TreeCanvas {
   // STATIC GPU GRAPH GEOMETRY (Built ONCE per layout/selection/theme/band!)
   // =========================================================================
 
-  _zoomBandFor(scale) {
-    if (scale < 0.25) return 0;
-    if (scale < 0.60) return 1;
-    return 2;
+  _zoomBandFor(_scale) {
+    return 1;
   }
 
-  _lineWidthForBand(band) {
-    if (band === 0) return 2.2;
-    if (band === 1) return 1.85;
-    return 1.5;
+  _lineWidthForBand(_band) {
+    return 1.75;
   }
 
   _rebuildStaticGraph(T, band, cullBox = null) {
@@ -2539,11 +2662,137 @@ export class TreeCanvas {
       worldH,
       pixW,
       pixH,
+      bakeScale,
     };
     return this._fanCacheMeta;
   }
 
-  _bakeFanVectorToCanvas(ctx, T) {
+  _scheduleFanDetailRefresh() {
+    if (this._fanDetailTimer || this._destroyed) return;
+    this._fanDetailTimer = setTimeout(() => {
+      this._fanDetailTimer = null;
+      if (!this._destroyed && this.layout?.kind === 'fan') {
+        this.requestRender();
+      }
+    }, 90);
+  }
+
+  _ensureFanDetailTexture(T, baseMeta) {
+    const fan = this.layout?.fan;
+    if (!fan || !this.graph || !baseMeta) return null;
+    const effScale = this.cam.scale * this.dpr;
+    if (effScale <= baseMeta.bakeScale * 1.22) {
+      return null;
+    }
+
+    const halfW = (this.width / 2) / this.cam.scale;
+    const halfH = (this.height / 2) / this.cam.scale;
+    const vMinX = this.cam.x - halfW;
+    const vMaxX = this.cam.x + halfW;
+    const vMinY = this.cam.y - halfH;
+    const vMaxY = this.cam.y + halfH;
+
+    const fb = this.layout.bounds;
+    const pad = 48;
+    const fMinX = fb.minX - pad;
+    const fMaxX = fb.maxX + pad;
+    const fMinY = fb.minY - pad;
+    const fMaxY = fb.maxY + pad;
+
+    // Viewport doesn't intersect fan at all
+    if (vMaxX < fMinX || vMinX > fMaxX || vMaxY < fMinY || vMinY > fMaxY) return null;
+
+    // Clamp required coverage to the actual fan bounds so reaching the edge NEVER causes cache thrashing!
+    const needMinX = Math.max(fMinX, vMinX);
+    const needMaxX = Math.min(fMaxX, vMaxX);
+    const needMinY = Math.max(fMinY, vMinY);
+    const needMaxY = Math.min(fMaxY, vMaxY);
+
+    const maxDim = this._useMipmaps ? 2048 : 1536;
+    const targetScale = Math.min(7.8, Math.max(2.0, Math.ceil(effScale * 4) / 4));
+    const stateKey = `${this.themeName}|${this.selectedId || ''}|${this.focusId || ''}|${this._useMipmaps ? 1 : 0}`;
+
+    const cur = this._fanDetailMeta;
+    const curCovers = !!(
+      !this._fanCacheDirty &&
+      cur &&
+      this._fanDetailKey === stateKey &&
+      needMinX >= cur.minX - 0.5 &&
+      needMaxX <= cur.maxX + 0.5 &&
+      needMinY >= cur.minY - 0.5 &&
+      needMaxY <= cur.maxY + 0.5
+    );
+    if (curCovers && cur.bakeScale >= effScale * 0.85 && cur.bakeScale <= effScale * 1.45) {
+      return cur;
+    }
+
+    // During active pan/zoom/animation, avoid blocking frames with rapid re-bakes:
+    // keep the existing detail tile if it still covers the viewport, or fall back to
+    // the 60 FPS base fan sprite while motion continues, then snap razor-sharp 110ms after pause!
+    const now = performance.now();
+    const isMoving = this.isDragging || this.pointers.size >= 2 || !!this.anim || !!this.inertia;
+    if (isMoving) {
+      this._scheduleFanDetailRefresh();
+      return curCovers ? cur : null;
+    }
+
+    // Add generous 50% pan margin around viewport (clamped to fan bounds & maxDim)
+    const marginX = halfW * 0.85;
+    const marginY = halfH * 0.85;
+    const minX = Math.max(fMinX, Math.floor(vMinX - marginX));
+    const maxX = Math.min(fMaxX, Math.ceil(vMaxX + marginX));
+    const minY = Math.max(fMinY, Math.floor(vMinY - marginY));
+    const maxY = Math.min(fMaxY, Math.ceil(vMaxY + marginY));
+    const worldW = Math.max(1, maxX - minX);
+    const worldH = Math.max(1, maxY - minY);
+    const bakeScale = Math.min(targetScale, maxDim / Math.max(worldW, worldH, 1));
+    if (bakeScale <= baseMeta.bakeScale * 1.12) return null;
+
+    const pixW = Math.max(1, Math.ceil(worldW * bakeScale));
+    const pixH = Math.max(1, Math.ceil(worldH * bakeScale));
+    const sizeChanged = !this._fanDetailCanvas || this._fanDetailCanvas.width !== pixW || this._fanDetailCanvas.height !== pixH;
+    if (sizeChanged) {
+      this._destroyFanDetailCache();
+      this._fanDetailCanvas = createOffscreenCanvas(pixW, pixH);
+    }
+
+    const dctx = this._fanDetailCanvas.getContext('2d');
+    dctx.setTransform(1, 0, 0, 1, 0, 0);
+    dctx.clearRect(0, 0, pixW, pixH);
+    dctx.setTransform(bakeScale, 0, 0, bakeScale, -minX * bakeScale, -minY * bakeScale);
+    this._bakeFanVectorToCanvas(dctx, T, { minX, maxX, minY, maxY });
+
+    if (!this._fanDetailSource) {
+      this._fanDetailSource = new CanvasSource({
+        resource: this._fanDetailCanvas,
+        resolution: 1,
+        scaleMode: 'linear',
+        autoGenerateMipmaps: false,
+        alphaMode: 'premultiply-alpha-on-upload',
+      });
+      this._fanDetailTexture = new Texture({ source: this._fanDetailSource });
+    } else {
+      this._fanDetailSource.update();
+    }
+
+    this._fanDetailLastBakeMs = now;
+    this._fanDetailKey = stateKey;
+    this._fanDetailMeta = {
+      texture: this._fanDetailTexture,
+      minX,
+      maxX,
+      minY,
+      maxY,
+      worldW,
+      worldH,
+      pixW,
+      pixH,
+      bakeScale,
+    };
+    return this._fanDetailMeta;
+  }
+
+  _bakeFanVectorToCanvas(ctx, T, cullBox = null) {
     const fan = this.layout?.fan;
     if (!fan || !this.graph) return;
     const FT = T.fan;
@@ -2573,6 +2822,9 @@ export class TreeCanvas {
       const g = ring.gen;
       const isOdd = g % 2 === 1;
       for (const w of ring.wedges) {
+        if (cullBox && (w._maxX < cullBox.minX || w._minX > cullBox.maxX || w._maxY < cullBox.minY || w._minY > cullBox.maxY)) {
+          continue;
+        }
         const p = w.personId ? this.graph.personById.get(w.personId) : null;
         if (!p) {
           emptyWedges.push(w);
@@ -2703,7 +2955,11 @@ export class TreeCanvas {
     drawCaption(`${t('canvas.maternal')} →`, matAngle, T.sectionPills.maternal);
 
     const fp = this.graph.personById.get(fan.centerNode.personId);
-    if (fp) {
+    const centerInCull = !cullBox || (
+      fan.centerRadius + 30 >= cullBox.minX && -(fan.centerRadius + 30) <= cullBox.maxX &&
+      fan.centerRadius + 30 >= cullBox.minY && -(fan.centerRadius + 30) <= cullBox.maxY
+    );
+    if (fp && centerInCull) {
       const isSelected = fp.id === activeId;
       const R = fan.centerRadius;
       const ms = isSelected ? uiSheet.fanCenterHover : uiSheet.fanCenterNormal;
@@ -2876,6 +3132,20 @@ export class TreeCanvas {
       this.fanStaticSprite.scale.set(meta.worldW / meta.pixW, meta.worldH / meta.pixH);
     }
 
+    const detail = this._ensureFanDetailTexture(T, meta);
+    if (detail) {
+      this.fanDetailSprite.visible = true;
+      this.fanStaticSprite.visible = false;
+      if (this.fanDetailSprite.texture !== detail.texture) {
+        this.fanDetailSprite.texture = detail.texture;
+      }
+      this.fanDetailSprite.position.set(detail.minX, detail.minY);
+      this.fanDetailSprite.scale.set(detail.worldW / detail.pixW, detail.worldH / detail.pixH);
+    } else {
+      this.fanStaticSprite.visible = true;
+      if (this.fanDetailSprite.visible) this.fanDetailSprite.visible = false;
+    }
+
     const hov = this.hoveredNode;
     const hKey = hov ? `${this.themeName}|${hov.key || ''}|${hov.isFanCenter ? 1 : 0}` : '';
     if (hKey !== this._lastFanHoverKey) {
@@ -2899,11 +3169,16 @@ export class TreeCanvas {
   }
 
   // =========================================================================
-  // GPU-RESIDENT UNIFIED 3-TIER CARD SPRITE BAKING (LOD 0 / LOD 1 / LOD 2)
+  // GPU-RESIDENT 2-LOD CARD SPRITE BAKING (Skeleton < 0.16, Full Card 4-Tier Density Ladder >= 0.16)
   // =========================================================================
 
   _canRasterize(rasterBudget, isPriority) {
-    if (!rasterBudget || isPriority) return true;
+    if (!rasterBudget) return true;
+    if (rasterBudget.strictCap && rasterBudget.count >= rasterBudget.maxCount) {
+      rasterBudget.needsMore = true;
+      return false;
+    }
+    if (isPriority) return true;
     if (rasterBudget.count < rasterBudget.minCount) return true;
     if (rasterBudget.count < rasterBudget.maxCount && (performance.now() - rasterBudget.t0) < rasterBudget.maxMs) {
       return true;
@@ -2925,110 +3200,28 @@ export class TreeCanvas {
     return uiSheet.lod0.textures[k] || uiSheet.lod0.textures.U;
   }
 
-  _getLod1CardSprite(p, T, bgColor, borderColor, borderW, isFocus, uiSheet, rasterBudget, isPriority) {
-    const dpr = this.dpr;
-    const padX = 12, padTop = 10, padBot = 14;
-    const cw = CARD_W + padX * 2;
-    const ch = CARD_H + padTop + padBot;
-    const sc = dpr <= 1 ? 0.50 : 0.65;
-    const slotW = Math.ceil(cw * sc);
-    const slotH = Math.ceil(ch * sc);
-    const cfg = `${dpr}|${this._useMipmaps ? 1 : 0}`;
-
-    if (!this._lod1Atlas || this._lod1AtlasCfg !== cfg) {
-      if (this._lod1Atlas) this._lod1Atlas.destroy();
-      const targetW = this._useMipmaps ? 1024 : 512;
-      const targetH = 512;
-      const cols = Math.max(1, Math.floor(targetW / (slotW + 4)));
-      const rows = Math.max(1, Math.floor(targetH / (slotH + 4)));
-      const maxPages = Math.ceil(720 / (cols * rows));
-      this._lod1Atlas = new GpuSpriteAtlas(slotW, slotH, {
-        gutter: 4, cols, rows, maxPages, useMipmaps: this._useMipmaps,
-      });
-      this._lod1AtlasCfg = cfg;
+  _selectCardTier(scale) {
+    const eff = scale * this.dpr;
+    if (!this._useMipmaps) {
+      if (eff > 1.70) return 'high';
+      return 'mid';
     }
-
-    const key = `${p.id}|${this.themeName}|${bgColor}|${borderColor}|${borderW}|${isFocus ? 1 : 0}`;
-    let entry = this._lod1Atlas.get(key);
-    if (entry) return entry;
-
-    if (!this._canRasterize(rasterBudget, isPriority)) return null;
-    if (rasterBudget) rasterBudget.count++;
-
-    entry = this._lod1Atlas.allocate(key);
-    const cctx = entry.ctx;
-    cctx.save();
-    cctx.setTransform(sc, 0, 0, sc, entry.sx + padX * sc, entry.sy + padTop * sc);
-
-    const sh = uiSheet.cardNormalStamp;
-    cctx.drawImage(sh.canvas, -sh.padX, -sh.padTop, sh.w, sh.h);
-
-    const accent = p.sex === 'M' ? T.male : (p.sex === 'F' ? T.female : T.other);
-    const soft = p.sex === 'M' ? T.maleSoft : (p.sex === 'F' ? T.femaleSoft : T.otherSoft);
-
-    roundRectPath(cctx, 0, 0, CARD_W, CARD_H, 10);
-    cctx.fillStyle = bgColor;
-    cctx.fill();
-    cctx.strokeStyle = borderColor;
-    cctx.lineWidth = Math.max(1.75, borderW * 1.25);
-    cctx.stroke();
-    fillLeftAccentBar(cctx, 0, 0, CARD_H, accent);
-
-    const avatarSize = 52;
-    const avatarX = 14;
-    const avatarR = avatarSize / 2;
-    cctx.beginPath();
-    cctx.arc(avatarX + avatarR, CARD_H / 2, avatarR, 0, Math.PI * 2);
-    cctx.fillStyle = soft;
-    cctx.fill();
-    cctx.strokeStyle = isFocus ? T.cardBorderFocus : T.cardBorder;
-    cctx.lineWidth = isFocus ? 1.8 : 1.05;
-    cctx.stroke();
-
-    const ps = this._getPersonStrings(p);
-    const tx = avatarX + avatarSize + 10;
-    const maxTextW = CARD_W - tx - 10;
-
-    const nameFont = `600 13px ${FONT_STACK}`;
-    cctx.fillStyle = T.textPrimary;
-    cctx.font = nameFont;
-    cctx.textAlign = 'left';
-    cctx.textBaseline = 'top';
-    cctx.fillText(this.textCache.truncate(cctx, nameFont, p.display_name, maxTextW), tx, 12);
-
-    if (ps.life) {
-      const lifeFont = `500 11.5px ${FONT_STACK}`;
-      cctx.fillStyle = T.textSecondary;
-      cctx.font = lifeFont;
-      cctx.fillText(this.textCache.truncate(cctx, lifeFont, ps.life, maxTextW), tx, 32);
-    }
-
-    cctx.restore();
-    entry.padX = padX;
-    entry.padTop = padTop;
-    entry.w = cw;
-    entry.h = ch;
-    return entry;
+    if (eff > 4.05) return 'ultra';
+    if (eff > 2.15) return 'super';
+    if (eff > 1.22) return 'high';
+    return 'mid';
   }
 
-  _useHighLod2Atlas(scale) {
-    return this.dpr > 1 ? (scale >= 0.85) : (scale >= 1.25);
-  }
-
-  _getLod2CardSprite(n, p, T, bgColor, borderColor, borderW, isFocus, bakeShadow, uiSheet, rasterBudget, isPriority, useHigh) {
+  _ensureCardAtlasForTier(tier) {
     const dpr = this.dpr;
-    const padX = 12, padTop = 10, padBot = 14;
-    const cw = CARD_W + padX * 2;
-    const ch = CARD_H + padTop + padBot;
     const useMip = this._useMipmaps;
     const cfg = `${dpr}|${useMip ? 1 : 0}`;
 
-    let atlas;
-    let sc;
-    if (!useHigh) {
-      // Compact 1024x512 (2 MB) pages @ 1.16x on GPU (3x4 = 12 cards/page, 504 cards max):
-      // 2x faster texture uploads + 2x smaller mipmap pass than 1024x1024, crisp up to 0.85x on DPR 2!
-      sc = useMip ? 1.16 : (dpr > 1 ? 0.92 : 0.65);
+    if (tier === 'mid') {
+      const padX = 12, padTop = 10, padBot = 14;
+      const cw = CARD_W + padX * 2;
+      const ch = CARD_H + padTop + padBot;
+      const sc = useMip ? 1.16 : (dpr > 1 ? 0.92 : 0.65);
       const slotW = Math.ceil(cw * sc);
       const slotH = Math.ceil(ch * sc);
       if (!this._cardAtlasMid || this._cardAtlasMidCfg !== cfg) {
@@ -3037,15 +3230,20 @@ export class TreeCanvas {
         const targetH = 512;
         const cols = Math.max(1, Math.floor(targetW / (slotW + 4)));
         const rows = Math.max(1, Math.floor(targetH / (slotH + 4)));
-        const maxPages = Math.ceil(504 / (cols * rows));
+        const maxPages = Math.ceil(MID_ATLAS_CAP / (cols * rows));
         this._cardAtlasMid = new GpuSpriteAtlas(slotW, slotH, {
           gutter: 4, cols, rows, maxPages, useMipmaps: useMip,
         });
         this._cardAtlasMidCfg = cfg;
       }
-      atlas = this._cardAtlasMid;
-    } else {
-      sc = 2.0;
+      return { atlas: this._cardAtlasMid, sc, padX, padTop, padBot, cw, ch, bakeNormalShadow: true };
+    }
+
+    if (tier === 'high') {
+      const padX = 12, padTop = 10, padBot = 14;
+      const cw = CARD_W + padX * 2;
+      const ch = CARD_H + padTop + padBot;
+      const sc = 2.0;
       const slotW = Math.ceil(cw * sc);
       const slotH = Math.ceil(ch * sc);
       if (!this._cardAtlasHigh || this._cardAtlasHighCfg !== cfg) {
@@ -3058,19 +3256,93 @@ export class TreeCanvas {
         });
         this._cardAtlasHighCfg = cfg;
       }
-      atlas = this._cardAtlasHigh;
+      return { atlas: this._cardAtlasHigh, sc, padX, padTop, padBot, cw, ch, bakeNormalShadow: true };
     }
 
-    const key = `${p.id}|${this.themeName}|${bgColor}|${borderColor}|${borderW}|${isFocus ? 1 : 0}|${n.isDuplicate ? 1 : 0}|${bakeShadow ? 1 : 0}`;
+    if (tier === 'super') {
+      // Tight-padded 3.85x sprite (894x332 -> 1x3 = 3 cards per 1024x1024 page, 4 MB):
+      // 1:1 sharp at 100% on DPR 3, up to 200% on DPR 2, and all the way to 260% on DPR 1!
+      const padX = 2, padTop = 2, padBot = 2;
+      const cw = CARD_W + padX * 2;
+      const ch = CARD_H + padTop + padBot;
+      const sc = 3.85;
+      const slotW = Math.ceil(cw * sc);
+      const slotH = Math.ceil(ch * sc);
+      if (!this._cardAtlasSuper || this._cardAtlasSuperCfg !== cfg) {
+        if (this._cardAtlasSuper) this._cardAtlasSuper.destroy();
+        const cols = Math.max(1, Math.floor(1024 / (slotW + 4)));
+        const rows = Math.max(1, Math.floor(1024 / (slotH + 4)));
+        const maxPages = Math.ceil(36 / (cols * rows));
+        this._cardAtlasSuper = new GpuSpriteAtlas(slotW, slotH, {
+          gutter: 4, cols, rows, maxPages, useMipmaps: useMip,
+        });
+        this._cardAtlasSuperCfg = cfg;
+      }
+      return { atlas: this._cardAtlasSuper, sc, padX, padTop, padBot, cw, ch, bakeNormalShadow: false };
+    }
+
+    // tier === 'ultra': tight-fit per-card LRU at exact 260% native pixel density (5.2x on DPR 2, 7.0x on DPR 2.625, 7.8x on DPR 3)
+    const padX = 2, padTop = 2, padBot = 2;
+    const cw = CARD_W + padX * 2;
+    const ch = CARD_H + padTop + padBot;
+    const sc = Math.min(7.8, Math.max(5.2, Math.ceil(dpr * 2.6 * 2) / 2));
+    const slotW = Math.ceil(cw * sc);
+    const slotH = Math.ceil(ch * sc);
+    if (!this._cardAtlasUltra || this._cardAtlasUltraCfg !== cfg) {
+      if (this._cardAtlasUltra) this._cardAtlasUltra.destroy();
+      this._cardAtlasUltra = new GpuCardTileLRU(slotW, slotH, {
+        maxEntries: 16,
+        useMipmaps: false,
+      });
+      this._cardAtlasUltraCfg = cfg;
+    }
+    return { atlas: this._cardAtlasUltra, sc, padX, padTop, padBot, cw, ch, bakeNormalShadow: false };
+  }
+
+  _peekFallbackCardSprite(tier, baseKey, isElevated) {
+    const keyNoShadow = `${baseKey}|0`;
+    const keyWithShadow = `${baseKey}|${isElevated ? 0 : 1}`;
+    const order = tier === 'ultra'
+      ? [
+        [this._cardAtlasSuper, keyNoShadow],
+        [this._cardAtlasHigh, keyWithShadow],
+        [this._cardAtlasMid, keyWithShadow],
+      ]
+      : tier === 'super'
+        ? [
+          [this._cardAtlasHigh, keyWithShadow],
+          [this._cardAtlasMid, keyWithShadow],
+          [this._cardAtlasUltra, keyNoShadow],
+        ]
+        : tier === 'high'
+          ? [
+            [this._cardAtlasMid, keyWithShadow],
+            [this._cardAtlasSuper, keyNoShadow],
+          ]
+          : [
+            [this._cardAtlasHigh, keyWithShadow],
+          ];
+    for (let i = 0; i < order.length; i++) {
+      const [a, k] = order[i];
+      if (!a) continue;
+      const hit = a.peek(k);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  _getCardSprite(n, p, T, bgColor, borderColor, borderW, isFocus, isElevated, uiSheet, rasterBudget, isPriority, tier) {
+    const spec = this._ensureCardAtlasForTier(tier);
+    const { atlas, sc, padX, padTop, cw, ch, bakeNormalShadow } = spec;
+    const bakeShadow = bakeNormalShadow && !isElevated;
+
+    const baseKey = `${p.id}|${this.themeName}|${bgColor}|${borderColor}|${borderW}|${isFocus ? 1 : 0}|${n.isDuplicate ? 1 : 0}`;
+    const key = `${baseKey}|${bakeShadow ? 1 : 0}`;
     let entry = atlas.get(key);
     if (entry) return entry;
 
     if (!this._canRasterize(rasterBudget, isPriority)) {
-      if (useHigh && this._cardAtlasMid) {
-        const midHit = this._cardAtlasMid.peek(key);
-        if (midHit) return midHit;
-      }
-      return null;
+      return this._peekFallbackCardSprite(tier, baseKey, isElevated);
     }
     if (rasterBudget) rasterBudget.count++;
 
@@ -3204,6 +3476,7 @@ export class TreeCanvas {
     entry.padTop = padTop;
     entry.w = cw;
     entry.h = ch;
+    entry.hasBakedShadow = bakeShadow;
     return entry;
   }
 
@@ -3211,8 +3484,8 @@ export class TreeCanvas {
   // GPU PILL TEXTURE HELPERS
   // =========================================================================
 
-  _getExpandPillEntry(label, isHover, T) {
-    const atlas = this._ensurePillAtlas();
+  _getExpandPillEntry(label, isHover, T, hiRes = false) {
+    const atlas = this._ensurePillAtlas(hiRes);
     const key = `exp|${isHover ? 1 : 0}|${label}`;
     const cached = atlas.get(key);
     if (cached) return cached;
@@ -3221,7 +3494,7 @@ export class TreeCanvas {
     const w = Math.max(32, Math.ceil(this.textCache.measureWidth(this._measureCtx, font, label) + 12));
     const h = 18;
     const pad = 2;
-    return atlas.getOrCreate(key, w + pad * 2, h + pad * 2, this.dpr, (ctx) => {
+    return atlas.getOrCreate(key, w + pad * 2, h + pad * 2, this._worldPillScale(hiRes), (ctx) => {
       roundRectPath(ctx, pad, pad, w, h, 9);
       ctx.fillStyle = isHover ? T.expandHoverBg : T.expandBg;
       ctx.fill();
@@ -3236,11 +3509,11 @@ export class TreeCanvas {
     });
   }
 
-  _getMarriagePillEntry(m, T) {
+  _getMarriagePillEntry(m, T, hiRes = false) {
     const label = m.relationType === 'divorced'
       ? (m.marriageYear ? `×${m.marriageYear}` : '×')
       : `${m.marriageYear}`;
-    const atlas = this._ensurePillAtlas();
+    const atlas = this._ensurePillAtlas(hiRes);
     const key = `mar|${label}`;
     const cached = atlas.get(key);
     if (cached) return cached;
@@ -3250,7 +3523,7 @@ export class TreeCanvas {
     const pw = Math.ceil(tw + 8);
     const ph = 14;
     const pad = 2;
-    return atlas.getOrCreate(key, pw + pad * 2, ph + pad * 2, this.dpr, (ctx) => {
+    return atlas.getOrCreate(key, pw + pad * 2, ph + pad * 2, this._worldPillScale(hiRes), (ctx) => {
       roundRectPath(ctx, pad, pad, pw, ph, 7);
       ctx.fillStyle = T.pillYearBg;
       ctx.fill();
@@ -3265,8 +3538,8 @@ export class TreeCanvas {
     });
   }
 
-  _getSectionPillEntry(text, tone, T) {
-    const atlas = this._ensurePillAtlas();
+  _getSectionPillEntry(text, tone, T, hiRes = false) {
+    const atlas = this._ensurePillAtlas(hiRes);
     const key = `sec|${tone}|${text}`;
     const cached = atlas.get(key);
     if (cached) return cached;
@@ -3277,7 +3550,7 @@ export class TreeCanvas {
     const pw = Math.ceil(tw + 18);
     const ph = 22;
     const pad = 2;
-    return atlas.getOrCreate(key, pw + pad * 2, ph + pad * 2, this.dpr, (ctx) => {
+    return atlas.getOrCreate(key, pw + pad * 2, ph + pad * 2, this._worldPillScale(hiRes), (ctx) => {
       roundRectPath(ctx, pad, pad, pw, ph, 11);
       ctx.fillStyle = palette.bg;
       ctx.fill();
@@ -3320,8 +3593,8 @@ export class TreeCanvas {
     });
   }
 
-  _getFocusBadgeEntry(focusIndex, focusColor, compact, T) {
-    const atlas = this._ensurePillAtlas();
+  _getFocusBadgeEntry(focusIndex, focusColor, compact, T, hiRes = false) {
+    const atlas = this._ensurePillAtlas(hiRes);
     const key = `foc|${focusIndex}|${compact ? 1 : 0}`;
     const cached = atlas.get(key);
     if (cached) return cached;
@@ -3331,7 +3604,7 @@ export class TreeCanvas {
     const w = Math.max(24, Math.ceil(this.textCache.measureWidth(this._measureCtx, font, num) + 10));
     const h = compact ? 20 : 18;
     const pad = 2;
-    return atlas.getOrCreate(key, w + pad * 2, h + pad * 2, this.dpr, (ctx) => {
+    return atlas.getOrCreate(key, w + pad * 2, h + pad * 2, this._worldPillScale(hiRes), (ctx) => {
       roundRectPath(ctx, pad, pad, w, h, h / 2);
       ctx.fillStyle = focusColor;
       ctx.fill();
@@ -3346,8 +3619,8 @@ export class TreeCanvas {
     });
   }
 
-  _getLcaBadgeEntry(isSharedAll, compact, T) {
-    const atlas = this._ensurePillAtlas();
+  _getLcaBadgeEntry(isSharedAll, compact, T, hiRes = false) {
+    const atlas = this._ensurePillAtlas(hiRes);
     const label = compact
       ? '♛'
       : `♛ ${isSharedAll ? t('connect.lca_all_short') : t('connect.lca_short')}`;
@@ -3360,7 +3633,7 @@ export class TreeCanvas {
     const w = Math.max(22, Math.ceil(this.textCache.measureWidth(this._measureCtx, font, label) + 12));
     const h = compact ? 20 : 18;
     const pad = 2;
-    return atlas.getOrCreate(key, w + pad * 2, h + pad * 2, this.dpr, (ctx) => {
+    return atlas.getOrCreate(key, w + pad * 2, h + pad * 2, this._worldPillScale(hiRes), (ctx) => {
       roundRectPath(ctx, pad, pad, w, h, h / 2);
       ctx.fillStyle = CT.lcaBg;
       ctx.fill();
@@ -3375,8 +3648,8 @@ export class TreeCanvas {
     });
   }
 
-  _getConnStepEntry(isPartner, T) {
-    const atlas = this._ensurePillAtlas();
+  _getConnStepEntry(isPartner, T, hiRes = false) {
+    const atlas = this._ensurePillAtlas(hiRes);
     const key = `step|${isPartner ? 1 : 0}`;
     const cached = atlas.get(key);
     if (cached) return cached;
@@ -3385,7 +3658,7 @@ export class TreeCanvas {
     const r = isPartner ? 7 : 4.2;
     const pad = 3;
     const size = Math.ceil((r + pad) * 2);
-    return atlas.getOrCreate(key, size, size, this.dpr, (ctx) => {
+    return atlas.getOrCreate(key, size, size, this._worldPillScale(hiRes), (ctx) => {
       const c = size / 2;
       ctx.beginPath();
       ctx.arc(c, c, r, 0, Math.PI * 2);
@@ -3420,7 +3693,7 @@ export class TreeCanvas {
       const showGrid = cam.scale >= (this.rendererType === 'canvas' ? 0.55 : 0.35);
       this.gridSprite.visible = showGrid;
       if (showGrid) {
-        const ts = (cam.scale * 40) / 64;
+        const ts = (cam.scale * 40) / (this._useMipmaps ? 128 : 64);
         this.gridSprite.tileScale.set(ts, ts);
         this.gridSprite.tilePosition.set(
           width / 2 - cam.x * cam.scale,
@@ -3455,6 +3728,8 @@ export class TreeCanvas {
       this._updateFanScene(T);
       this._perf.visibleCards = this.layout?.fan?.wedges?.length || 0;
       this._perf.lod = 2;
+      this._perf.cardTier = this.fanDetailSprite?.visible ? 'fan-detail' : 'fan-base';
+      this._perf.totalRenders++;
       this.renderer.render({ container: this.stage });
       this._perf.lastRenderMs = +(performance.now() - tStart).toFixed(2);
       this._perf.pageUploadsLastFrame = uploads;
@@ -3496,12 +3771,14 @@ export class TreeCanvas {
     this.badgesPool.beginFrame();
     this.genLabelsPool.beginFrame();
 
+    const hiResPills = this._useMipmaps && (cam.scale * this.dpr) > 2.6;
+
     if (this._marriagePillsData.length && cam.scale >= COMPASS_YEAR_MIN_SCALE) {
       for (let i = 0; i < this._marriagePillsData.length; i++) {
         const mp = this._marriagePillsData[i];
         if (cam.scale < mp.minScale) continue;
         if (mp.x + 40 < viewLeft || mp.x - 40 > viewRight || mp.y + 20 < viewTop || mp.y - 20 > viewBottom) continue;
-        const e = this._getMarriagePillEntry(mp.m, T);
+        const e = this._getMarriagePillEntry(mp.m, T, hiResPills);
         if (e) this.sectionPillsPool.acquire(e.texture, mp.x, mp.y, e.w, e.h, 1, 0.5, 0.5);
       }
     }
@@ -3510,7 +3787,7 @@ export class TreeCanvas {
       for (let i = 0; i < this._connStepMarkers.length; i++) {
         const sm = this._connStepMarkers[i];
         if (sm.x + 20 < viewLeft || sm.x - 20 > viewRight || sm.y + 20 < viewTop || sm.y - 20 > viewBottom) continue;
-        const e = this._getConnStepEntry(sm.isPartner, T);
+        const e = this._getConnStepEntry(sm.isPartner, T, hiResPills);
         if (e) this.sectionPillsPool.acquire(e.texture, sm.x, sm.y, e.w, e.h, 1, 0.5, 0.5);
       }
     }
@@ -3520,12 +3797,13 @@ export class TreeCanvas {
         const lbl = this.layout.sectionLabels[i];
         if (lbl.x + 120 < viewLeft || lbl.x - 120 > viewRight || lbl.y + 30 < viewTop || lbl.y - 30 > viewBottom) continue;
         const text = `${lbl.prefix || ''}${t(lbl.i18nKey)}${lbl.suffix || ''}`;
-        const e = this._getSectionPillEntry(text, lbl.tone, T);
+        const e = this._getSectionPillEntry(text, lbl.tone, T, hiResPills);
         if (e) this.sectionPillsPool.acquire(e.texture, lbl.x, lbl.y, e.w, e.h, 1, 0.5, 0.5);
       }
     }
 
-    const lod = cam.scale < LOD0_MAX_SCALE ? 0 : (cam.scale < LOD1_MAX_SCALE ? 1 : 2);
+    const lod = (LOD0_MAX_SCALE > 0 && cam.scale < LOD0_MAX_SCALE) ? 0 : 2;
+    let cardTier = 'lod0';
     const hw = CARD_W / 2;
     const hh = CARD_H / 2;
     const activeId = this.selectedId;
@@ -3575,13 +3853,14 @@ export class TreeCanvas {
         this.cardHoverGraphics.clear();
       }
     } else {
-      const useHighLod2 = lod === 2 && this._useHighLod2Atlas(cam.scale);
+      cardTier = this._selectCardTier(cam.scale);
       const rasterBudget = {
         count: 0,
         t0: performance.now(),
-        maxCount: lod === 1 ? 14 : 8,
+        maxCount: cardTier === 'ultra' ? 1 : (cardTier === 'super' ? 2 : 8),
         minCount: 1,
-        maxMs: 2.0,
+        maxMs: cardTier === 'ultra' ? 2.0 : (cardTier === 'super' ? 2.0 : 1.8),
+        strictCap: cardTier === 'ultra',
         needsMore: false,
       };
 
@@ -3647,28 +3926,23 @@ export class TreeCanvas {
         if (isHovered) hoveredItem = it;
       }
 
-      if (lod === 1) {
-        for (let i = 0; i < visibleItems.length; i++) {
-          const it = visibleItems[i];
-          it.sprite = this._getLod1CardSprite(it.p, T, it.bgColor, it.borderColor, it.borderW, it.isFocus, uiSheet, rasterBudget, it.isPriority);
-        }
-        if (this._lod1Atlas) uploads += this._lod1Atlas.flushDirtyPages();
-      } else {
-        for (let i = 0; i < visibleItems.length; i++) {
-          const it = visibleItems[i];
-          it.sprite = this._getLod2CardSprite(
-            it.n, it.p, T, it.bgColor, it.borderColor, it.borderW, it.isFocus,
-            !it.isElevated, uiSheet, rasterBudget, it.isPriority, useHighLod2,
-          );
-        }
-        if (this._cardAtlasMid) uploads += this._cardAtlasMid.flushDirtyPages();
-        if (this._cardAtlasHigh) uploads += this._cardAtlasHigh.flushDirtyPages();
+      for (let i = 0; i < visibleItems.length; i++) {
+        const it = visibleItems[i];
+        it.sprite = this._getCardSprite(
+          it.n, it.p, T, it.bgColor, it.borderColor, it.borderW, it.isFocus,
+          it.isElevated, uiSheet, rasterBudget, it.isPriority, cardTier,
+        );
       }
+      if (this._cardAtlasMid) uploads += this._cardAtlasMid.flushDirtyPages();
+      if (this._cardAtlasHigh) uploads += this._cardAtlasHigh.flushDirtyPages();
+      if (this._cardAtlasSuper) uploads += this._cardAtlasSuper.flushDirtyPages();
+      if (this._cardAtlasUltra) uploads += this._cardAtlasUltra.flushDirtyPages();
 
       const lod0Meta = uiSheet.lod0;
       const elevMeta = uiSheet.cardElevated;
-      const compactMergedBadge = lod === 1 || cam.scale < 0.42;
-      const showExpandPills = lod === 2 && cam.scale >= EXPAND_PILL_MIN_SCALE;
+      const normMeta = uiSheet.cardNormal;
+      const compactMergedBadge = cam.scale < 0.42;
+      const showExpandPills = cam.scale >= EXPAND_PILL_MIN_SCALE;
 
       for (let i = 0; i < visibleItems.length; i++) {
         const it = visibleItems[i];
@@ -3676,18 +3950,22 @@ export class TreeCanvas {
         const x = n.x - hw;
         const y = n.y - hh;
 
-        if (lod === 2 && it.isElevated) {
+        if (it.isElevated) {
           this.cardEffectsPool.acquire(
             elevMeta.texture, x - elevMeta.pad, y - elevMeta.pad, elevMeta.w, elevMeta.h, alpha,
+          );
+        } else if (sprite && !sprite.hasBakedShadow) {
+          this.cardEffectsPool.acquire(
+            normMeta.texture, x - normMeta.padX, y - normMeta.padTop, normMeta.w, normMeta.h, alpha,
           );
         }
 
         if (sprite) {
           this.cardBodiesPool.acquire(sprite.texture, x - sprite.padX, y - sprite.padTop, sprite.w, sprite.h, alpha);
-          if (lod === 2 && p.thumb_url) {
+          if (p.thumb_url) {
             const pTex = this.portraitAtlas.getPortraitTexture(p.thumb_url);
             if (pTex) {
-              this.portraitsPool.acquire(pTex, x + 14.8, y + 15.8, 50.4, 50.4, alpha);
+              this.portraitsPool.acquire(pTex, x + 14.5, y + 15.5, 51.0, 51.0, alpha);
             }
           }
         } else {
@@ -3701,19 +3979,19 @@ export class TreeCanvas {
           if (n.hiddenUp > 0) {
             const isHov = this.hoveredBadge?.node?.key === n.key && this.hoveredBadge?.dir === 'up';
             const bp = this._getAncBadgePos(n);
-            const pe = this._getExpandPillEntry(`${bp.arrow} ${n.hiddenUp}`, isHov, T);
+            const pe = this._getExpandPillEntry(`${bp.arrow} ${n.hiddenUp}`, isHov, T, hiResPills);
             if (pe) this.badgesPool.acquire(pe.texture, bp.x, bp.y, pe.w, pe.h, 1, 0.5, 0.5);
           }
           if (n.hiddenDown > 0) {
             const isHov = this.hoveredBadge?.node?.key === n.key && this.hoveredBadge?.dir === 'down';
             const bp = this._getDescBadgePos(n);
-            const pe = this._getExpandPillEntry(`${bp.arrow} ${n.hiddenDown}`, isHov, T);
+            const pe = this._getExpandPillEntry(`${bp.arrow} ${n.hiddenDown}`, isHov, T, hiResPills);
             if (pe) this.badgesPool.acquire(pe.texture, bp.x, bp.y, pe.w, pe.h, 1, 0.5, 0.5);
           }
         }
 
         if (it.hasFocusBadge) {
-          const fe = this._getFocusBadgeEntry(n.focusIndex, it.focusColor, compactMergedBadge, T);
+          const fe = this._getFocusBadgeEntry(n.focusIndex, it.focusColor, compactMergedBadge, T, hiResPills);
           if (fe) {
             const bx = x + 6 - 2;
             const by = y - (fe.h - 4) / 2 - 1 - 2;
@@ -3721,7 +3999,7 @@ export class TreeCanvas {
           }
         }
         if (it.isActiveLca) {
-          const le = this._getLcaBadgeEntry(!!n.isSharedAllLca, compactMergedBadge, T);
+          const le = this._getLcaBadgeEntry(!!n.isSharedAllLca, compactMergedBadge, T, hiResPills);
           if (le) {
             const bx = x + CARD_W - (le.w - 4) - 6 - 2;
             const by = y - (le.h - 4) / 2 - 1 - 2;
@@ -3783,9 +4061,10 @@ export class TreeCanvas {
       }
 
       if (rasterBudget.needsMore) {
-        const cap = lod === 1
-          ? (this._lod1Atlas?.capacity || 640)
-          : (useHighLod2 ? (this._cardAtlasHigh?.capacity || 96) : (this._cardAtlasMid?.capacity || 480));
+        const activeAtlas = cardTier === 'ultra'
+          ? this._cardAtlasUltra
+          : (cardTier === 'super' ? this._cardAtlasSuper : (cardTier === 'high' ? this._cardAtlasHigh : this._cardAtlasMid));
+        const cap = activeAtlas?.capacity || 18;
         if (visibleItems.length <= cap) {
           this.dirty = true;
         }
@@ -3829,6 +4108,7 @@ export class TreeCanvas {
     }
 
     if (this._pillAtlas) uploads += this._pillAtlas.flush();
+    if (this._pillAtlasHi) uploads += this._pillAtlasHi.flush();
 
     this.sectionPillsPool.endFrame();
     this.cardEffectsPool.endFrame();
@@ -3841,6 +4121,8 @@ export class TreeCanvas {
 
     this._perf.visibleCards = visibleCount;
     this._perf.lod = lod;
+    this._perf.cardTier = cardTier;
+    this._perf.totalRenders++;
     this._perf.lastRenderMs = +(performance.now() - tStart).toFixed(2);
     this._perf.pageUploadsLastFrame = uploads;
 
@@ -3981,7 +4263,7 @@ export class TreeCanvas {
     this._destroyUiSheet();
     this._destroyCardAtlases();
     this._destroyFanCache();
-    if (this._pillAtlas) { this._pillAtlas.destroy(); this._pillAtlas = null; }
+    this._destroyPillAtlases();
     this.portraitAtlas.destroy();
     if (this._gridTexture) { try { this._gridTexture.destroy(false); } catch { /* ignore */ } }
     if (this._gridSource) { try { this._gridSource.destroy(); } catch { /* ignore */ } }

@@ -193,6 +193,7 @@ export class GpuSpriteAtlas {
     this.pages = [];
     this.entries = new Map();
     this.freeSlots = [];
+    this.evictions = 0;
   }
 
   _addPage() {
@@ -258,6 +259,7 @@ export class GpuSpriteAtlas {
       const oldestKey = this.entries.keys().next().value;
       const oldest = this.entries.get(oldestKey);
       this.entries.delete(oldestKey);
+      this.evictions++;
       slot = {
         pageIdx: oldest.pageIdx,
         sx: oldest.sx,
@@ -301,16 +303,16 @@ export class GpuSpriteAtlas {
 
   forceReuploadAll() {
     for (let i = 0; i < this.pages.length; i++) {
-      const page = this.pages[i];
-      page.dirty = false;
-      page.source.update();
+      this.pages[i].dirty = false;
+      this.pages[i].source.update();
     }
   }
 
   clear() {
     this.entries.clear();
     this.freeSlots.length = 0;
-    for (let p = this.pages.length - 1; p >= 0; p--) {
+    this.evictions = 0;
+    for (let p = 0; p < this.pages.length; p++) {
       const page = this.pages[p];
       page.ctx.setTransform(1, 0, 0, 1, 0, 0);
       page.ctx.clearRect(0, 0, this.pageW, this.pageH);
@@ -343,13 +345,173 @@ export class GpuSpriteAtlas {
     this.pages.length = 0;
   }
 
+  vramBytes() {
+    const mipMul = this.useMipmaps ? 1.333 : 1.0;
+    return Math.round(this.pages.length * this.pageW * this.pageH * 4 * mipMul);
+  }
+
   stats() {
     return {
       entries: this.entries.size,
       capacity: this.capacity,
       pages: this.pages.length,
       maxPages: this.maxPages,
+      evictions: this.evictions,
       pageSize: `${this.pageW}x${this.pageH}`,
+      vramMB: +(this.vramBytes() / (1024 * 1024)).toFixed(2),
+    };
+  }
+}
+
+/**
+ * Tight-fit per-card LRU GPU texture cache for extreme high-zoom (150%–260% on DPR 2–3).
+ * - Only allocates textures for the handful (2–16) of cards actually viewed at high zoom.
+ * - Reuses backing Canvas + CanvasSource + Texture on LRU eviction (zero GC/GPU allocation churn).
+ * - Uploads only the single updated card (~2–4.8 MB) rather than a giant 16 MB multi-card page.
+ */
+export class GpuCardTileLRU {
+  constructor(slotW, slotH, { maxEntries = 18, useMipmaps = true } = {}) {
+    this.slotW = Math.max(1, Math.ceil(slotW));
+    this.slotH = Math.max(1, Math.ceil(slotH));
+    this.capacity = Math.max(1, maxEntries);
+    this.useMipmaps = !!useMipmaps;
+    this.entries = new Map();
+    this.freeTiles = [];
+    this.allTiles = [];
+    this.evictions = 0;
+  }
+
+  _createTile() {
+    const canvas = createOffscreenCanvas(this.slotW, this.slotH);
+    const ctx = canvas.getContext('2d');
+    const source = new CanvasSource({
+      resource: canvas,
+      resolution: 1,
+      scaleMode: 'linear',
+      autoGenerateMipmaps: this.useMipmaps,
+      mipmapFilter: this.useMipmaps ? 'linear' : 'nearest',
+      alphaMode: 'premultiply-alpha-on-upload',
+    });
+    const texture = new Texture({ source });
+    const tile = { canvas, ctx, source, texture, dirty: false };
+    this.allTiles.push(tile);
+    return tile;
+  }
+
+  peek(key) {
+    return this.entries.get(key) || null;
+  }
+
+  get(key) {
+    const e = this.entries.get(key);
+    if (!e) return null;
+    this.entries.delete(key);
+    this.entries.set(key, e);
+    return e;
+  }
+
+  allocate(key) {
+    const existing = this.entries.get(key);
+    if (existing) {
+      this.entries.delete(key);
+      this.entries.set(key, existing);
+      existing.ctx.setTransform(1, 0, 0, 1, 0, 0);
+      existing.ctx.clearRect(0, 0, this.slotW, this.slotH);
+      existing.tile.dirty = true;
+      return existing;
+    }
+
+    let tile;
+    if (this.freeTiles.length > 0) {
+      tile = this.freeTiles.pop();
+    } else if (this.allTiles.length < this.capacity) {
+      tile = this._createTile();
+    } else {
+      const oldestKey = this.entries.keys().next().value;
+      const oldest = this.entries.get(oldestKey);
+      this.entries.delete(oldestKey);
+      this.evictions++;
+      tile = oldest.tile;
+    }
+
+    tile.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    tile.ctx.clearRect(0, 0, this.slotW, this.slotH);
+    tile.dirty = true;
+
+    const entry = {
+      tile,
+      canvas: tile.canvas,
+      ctx: tile.ctx,
+      source: tile.source,
+      texture: tile.texture,
+      sx: 0,
+      sy: 0,
+      sw: this.slotW,
+      sh: this.slotH,
+    };
+    this.entries.set(key, entry);
+    return entry;
+  }
+
+  flushDirtyPages() {
+    let uploaded = 0;
+    for (let i = 0; i < this.allTiles.length; i++) {
+      const tile = this.allTiles[i];
+      if (tile.dirty) {
+        tile.source.update();
+        tile.dirty = false;
+        uploaded++;
+      }
+    }
+    return uploaded;
+  }
+
+  forceReuploadAll() {
+    for (let i = 0; i < this.allTiles.length; i++) {
+      this.allTiles[i].dirty = false;
+      this.allTiles[i].source.update();
+    }
+  }
+
+  clear() {
+    this.entries.clear();
+    this.freeTiles.length = 0;
+    this.evictions = 0;
+    for (let i = 0; i < this.allTiles.length; i++) {
+      const tile = this.allTiles[i];
+      tile.ctx.setTransform(1, 0, 0, 1, 0, 0);
+      tile.ctx.clearRect(0, 0, this.slotW, this.slotH);
+      tile.dirty = false;
+      this.freeTiles.push(tile);
+    }
+  }
+
+  destroy() {
+    this.entries.clear();
+    this.freeTiles.length = 0;
+    for (const tile of this.allTiles) {
+      try { tile.texture.destroy(false); } catch { /* ignore */ }
+      try { tile.source.destroy(); } catch { /* ignore */ }
+      tile.canvas.width = 1;
+      tile.canvas.height = 1;
+    }
+    this.allTiles.length = 0;
+  }
+
+  vramBytes() {
+    const mipMul = this.useMipmaps ? 1.333 : 1.0;
+    return Math.round(this.allTiles.length * this.slotW * this.slotH * 4 * mipMul);
+  }
+
+  stats() {
+    return {
+      entries: this.entries.size,
+      capacity: this.capacity,
+      pages: this.allTiles.length,
+      maxPages: this.capacity,
+      evictions: this.evictions,
+      pageSize: `${this.slotW}x${this.slotH}`,
+      vramMB: +(this.vramBytes() / (1024 * 1024)).toFixed(2),
     };
   }
 }
@@ -381,6 +543,7 @@ export class GpuShelfAtlas {
     this.curY = 0;
     this.rowH = 0;
     this.dirty = false;
+    this.resets = 0;
   }
 
   get(key) {
@@ -407,6 +570,7 @@ export class GpuShelfAtlas {
     }
     if (this.curY + needH > this.height) {
       // Shelf full — cleanly reset so fresh pills pack from (0, 0)
+      this.resets++;
       this.clear();
     }
 
@@ -467,14 +631,31 @@ export class GpuShelfAtlas {
     this.canvas.width = 1;
     this.canvas.height = 1;
   }
+
+  vramBytes() {
+    const mipMul = this.useMipmaps ? 1.333 : 1.0;
+    return Math.round(this.width * this.height * 4 * mipMul);
+  }
+
+  stats() {
+    return {
+      entries: this.entries.size,
+      resets: this.resets,
+      pageSize: `${this.width}x${this.height}`,
+      vramMB: +(this.vramBytes() / (1024 * 1024)).toFixed(2),
+    };
+  }
 }
 
 /**
  * GPU-Resident Circular Portrait Atlas + Async Image Queue (max 8 concurrent loads).
  * Decouples portraits from card body/text sprites so async photo arrival NEVER re-bakes card text!
+ * - Hardware GPU: 252px cells (+4px gutter = 256px stride) -> 4x4 = 16 full-res portraits per 1024x1024 page (4 MB),
+ *   lazily up to 16 pages (256 portraits — holds the entire DB with full 256px crop sharpness!).
+ * - Software canvas fallback: 120px cells -> 4x4 = 16 portraits per 512x512 page (1 MB), max 16 pages.
  */
 export class GpuPortraitAtlas {
-  constructor(onLoad, { useMipmaps = true, cellSize = 120, compactPages = false } = {}) {
+  constructor(onLoad, { useMipmaps = true, cellSize = 252, compactPages = false } = {}) {
     this.onLoad = onLoad;
     this.useMipmaps = !!useMipmaps;
     this.cellSize = cellSize;
@@ -488,11 +669,9 @@ export class GpuPortraitAtlas {
 
   _ensureAtlas() {
     if (this._atlas) return this._atlas;
-    // GPU: 1024x1024 page (8x8 = 64 circular Retina portraits/page, max 4 pages = 256 portraits)
-    // Canvas fallback: 512x512 page (4x4 = 16 portraits/page, max 12 pages = 192 portraits)
-    const cols = this.compactPages ? 4 : 8;
-    const rows = this.compactPages ? 4 : 8;
-    const maxPages = this.compactPages ? 12 : 4;
+    const cols = 4;
+    const rows = 4;
+    const maxPages = 16; // 256 portraits capacity; pages are lazily allocated as needed
     this._atlas = new GpuSpriteAtlas(this.cellSize, this.cellSize, {
       gutter: 4,
       cols,
@@ -503,12 +682,14 @@ export class GpuPortraitAtlas {
     return this._atlas;
   }
 
-  reconfigure({ useMipmaps, compactPages }) {
+  reconfigure({ useMipmaps, compactPages, cellSize }) {
     const nextMip = !!useMipmaps;
     const nextCompact = !!compactPages;
-    if (this.useMipmaps === nextMip && this.compactPages === nextCompact) return;
+    const nextCell = cellSize || (nextCompact ? 120 : 252);
+    if (this.useMipmaps === nextMip && this.compactPages === nextCompact && this.cellSize === nextCell) return;
     this.useMipmaps = nextMip;
     this.compactPages = nextCompact;
+    this.cellSize = nextCell;
     if (this._atlas) {
       this._atlas.destroy();
       this._atlas = null;
@@ -531,7 +712,6 @@ export class GpuPortraitAtlas {
   /**
    * Returns a GPU Texture containing the pre-clipped circular cover-cropped portrait,
    * or null if not yet loaded (triggers async fetch).
-   * Draws with a crisp 2px inner margin so the card's border ring frames the portrait cleanly!
    */
   getPortraitTexture(url) {
     if (!url) return null;
@@ -551,6 +731,8 @@ export class GpuPortraitAtlas {
 
     cctx.save();
     cctx.setTransform(1, 0, 0, 1, slot.sx, slot.sy);
+    cctx.imageSmoothingEnabled = true;
+    cctx.imageSmoothingQuality = 'high';
     cctx.beginPath();
     cctx.arc(pad + r, pad + r, r, 0, Math.PI * 2);
     cctx.clip();
@@ -612,8 +794,12 @@ export class GpuPortraitAtlas {
     }
   }
 
+  vramBytes() {
+    return this._atlas ? this._atlas.vramBytes() : 0;
+  }
+
   stats() {
-    return this._atlas ? this._atlas.stats() : { entries: 0, capacity: 0, pages: 0 };
+    return this._atlas ? this._atlas.stats() : { entries: 0, capacity: 0, pages: 0, vramMB: 0 };
   }
 
   _pump() {
