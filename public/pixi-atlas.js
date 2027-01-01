@@ -5,6 +5,7 @@ import {
   Rectangle,
   Sprite,
 } from './vendor/pixi-v8.24.0.min.mjs';
+import { t } from './i18n.js';
 
 export const FONT_STACK = 'Inter, system-ui, -apple-system, sans-serif';
 export const ACCENT_R = 10;
@@ -46,26 +47,27 @@ export function fillLeftAccentBar(ctx, x, y, h, color) {
 }
 
 export function initialsOf(person) {
-  const parts = (person.display_name || '?').trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '?';
+  const name = person.display_name || `${person.given_name || ''} ${person.surname || ''}`.trim();
+  const parts = name.split(/\s+/).filter(Boolean);
+  if (!parts.length) return '?';
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
 export function lifespanText(p) {
-  const b = p.birth_year ? String(p.birth_year) : '';
-  const d = p.death_year ? String(p.death_year) : '';
+  const b = p.birth_year ? String(p.birth_year) : (p.birth_date ? p.birth_date.slice(0, 10) : '');
+  const d = p.death_year ? String(p.death_year) : (p.death_date ? p.death_date.slice(0, 10) : '');
   if (b && d) return `${b} – ${d}`;
-  if (b) return p.is_living ? `b. ${b}` : `${b} – ?`;
-  if (d) return `? – ${d}`;
-  return '';
+  if (b) return t('canvas.born_abbr', { year: b });
+  if (d) return t('canvas.died_abbr', { year: d });
+  return p.is_living ? t('common.living') : '';
 }
 
 export function compactLifespan(p) {
   const b = p.birth_year ? String(p.birth_year) : '';
   const d = p.death_year ? String(p.death_year) : '';
   if (b && d) return `${b}–${d}`;
-  if (b) return p.is_living ? `*${b}` : `${b}–`;
+  if (b) return `*${b}`;
   if (d) return `†${d}`;
   return '';
 }

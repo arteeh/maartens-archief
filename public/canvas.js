@@ -1022,9 +1022,16 @@ export class TreeCanvas {
     if (ps) return ps;
     const life = lifespanText(p);
     const compactLife = compactLifespan(p);
-    const sub1 = life || (p.married_name ? t('canvas.married_abbr', { name: p.married_name }) : (p.nickname ? `"${p.nickname}"` : ''));
-    const place = p.birth_place || p.death_place || '';
-    const placeShort = place ? place.split(',')[0] : '';
+    let sub1 = life;
+    const dnLower = (p.display_name || '').toLowerCase();
+    if (p.nickname && !dnLower.includes(p.nickname.toLowerCase())) {
+      sub1 = sub1 ? `"${p.nickname}" · ${sub1}` : `"${p.nickname}"`;
+    } else if (p.surname && !dnLower.includes(p.surname.toLowerCase())) {
+      const neeLbl = t('canvas.nee', { surname: p.surname });
+      sub1 = sub1 ? `${neeLbl} · ${sub1}` : neeLbl;
+    }
+    const placeRaw = p.birth_place || p.death_place || p.occupation || '';
+    const placeShort = placeRaw ? placeRaw.split(',')[0].trim() : '';
     const badgesW = (p.remarks_count > 0 ? 30 : 0) + (p.evidence_count > 0 ? 30 : 0) + (p.media_count > 1 ? 26 : 0);
     ps = {
       initials: initialsOf(p),
