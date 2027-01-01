@@ -31,6 +31,7 @@ const state = {
   depth: DEFAULT_DEPTH,
   rootId: null,
   focusId: null,
+  urlHadFocus: false,
   selectedId: null,
   inspectorTab: 'overview', // overview | media | evidence
   selectedDetail: null,
@@ -69,8 +70,6 @@ const btnMobileMenu = document.getElementById('btn-mobile-menu');
 const btnMobileMenuClose = document.getElementById('btn-mobile-menu-close');
 const mobileMenuBackdrop = document.getElementById('mobile-menu-backdrop');
 const mobileStatsPill = document.getElementById('mobile-stats-pill');
-const branchJumpWrap = document.getElementById('branch-jump-wrap');
-const branchSelect = document.getElementById('branch-select');
 const btnPrivacyInfo = document.getElementById('btn-privacy-info');
 const btnSignIn = document.getElementById('btn-sign-in');
 const userMenuWrap = document.getElementById('user-menu-wrap');
@@ -375,6 +374,47 @@ if (darkSchemeMql) {
   else if (darkSchemeMql.addListener) darkSchemeMql.addListener(onSchemeChange);
 }
 
+// ---------- Last-Focused Person Persistence ----------
+const LAST_FOCUS_KEY_PUBLIC = 'stamboom_last_focus';
+const LAST_FOCUS_KEY_AUTH = 'stamboom_last_focus_auth';
+
+function getLastFocusKey() {
+  return isAuthenticated() ? LAST_FOCUS_KEY_AUTH : LAST_FOCUS_KEY_PUBLIC;
+}
+
+function loadLastFocus() {
+  try {
+    const key = getLastFocusKey();
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    if (!/^[1-9]\d*$/.test(raw)) {
+      localStorage.removeItem(key);
+      return null;
+    }
+    const n = Number(raw);
+    if (!Number.isSafeInteger(n) || n <= 0) {
+      localStorage.removeItem(key);
+      return null;
+    }
+    return n;
+  } catch {
+    return null;
+  }
+}
+
+function saveLastFocus(personId) {
+  if (!Number.isInteger(personId) || personId <= 0) return;
+  try {
+    localStorage.setItem(getLastFocusKey(), String(personId));
+  } catch {}
+}
+
+function clearLastFocus(key = getLastFocusKey()) {
+  try {
+    localStorage.removeItem(key);
+  } catch {}
+}
+
 // ---------- URL Hash State ----------
 function parseCompareParam(raw) {
   if (!raw) return null;
@@ -414,8 +454,12 @@ function readHash() {
   const mode = h.get('mode');
   if (VALID_MODES.includes(mode)) state.mode = mode;
   else if (mode === 'full') state.mode = 'hourglass';
-  const focus = Number(h.get('focus') || h.get('id'));
-  if (focus > 0) state.focusId = focus;
+  const focusRaw = h.get('focus') ?? h.get('id');
+  state.urlHadFocus = focusRaw !== null;
+  if (focusRaw !== null) {
+    const focus = Number(focusRaw);
+    state.focusId = (Number.isInteger(focus) && focus > 0) ? focus : null;
+  }
   const person = Number(h.get('person'));
   state.selectedId = person > 0 ? person : null;
   const depth = Number(h.get('depth') || h.get('gen'));
@@ -615,9 +659,22 @@ async function fetchTree({ silent = false, refit = false } = {}) {
   state.graph = buildGraph(data);
   state.rootId = data.root_person_id;
 
-  if (!state.focusId || !state.graph.personById.has(state.focusId)) {
+  if (state.focusId && state.graph.personById.has(state.focusId)) {
+    if (state.urlHadFocus) saveLastFocus(state.focusId);
+  } else if (state.urlHadFocus) {
+    // Explicit hash pointed to an unknown or private person -> fall back to default root
     state.focusId = state.rootId;
+  } else {
+    // No explicit focus in URL -> restore last focused person if still visible, else default root
+    const saved = loadLastFocus();
+    if (saved && state.graph.personById.has(saved)) {
+      state.focusId = saved;
+    } else {
+      if (saved) clearLastFocus();
+      state.focusId = state.rootId;
+    }
   }
+  state.urlHadFocus = false;
   if (state.history.length === 0 && state.focusId) {
     state.history = [state.focusId];
     state.historyIdx = 0;
@@ -626,7 +683,6 @@ async function fetchTree({ silent = false, refit = false } = {}) {
 
   const st = data.stats;
   updateStatsPill(st);
-  updateBranchDropdown(data.featured_roots || []);
 
   // Apply pending #compare=id1,id2... from URL hash/query or refresh active comparison
   if (state.pendingCompareIds && state.pendingCompareIds.length >= 2) {
@@ -779,6 +835,7 @@ function setFocus(personId, { pushHistory = true, select = true, fit = false } =
   if (state.compareActive) resetCompareStateOnly();
   closeQuickAdd();
   state.focusId = personId;
+  saveLastFocus(personId);
   if (pushHistory && state.history[state.historyIdx] !== personId) {
     state.history = state.history.slice(0, state.historyIdx + 1);
     state.history.push(personId);
@@ -2279,7 +2336,10 @@ function openEditPersonModal(detail) {
       closeFormModal();
       closeQuickAdd();
       if (state.selectedId === p.id) closeInspector();
-      if (state.focusId === p.id) state.focusId = state.rootId;
+      if (state.focusId === p.id) {
+        state.focusId = state.rootId;
+        if (state.focusId) saveLastFocus(state.focusId);
+      }
       state.history = state.history.filter(id => id !== p.id);
       state.historyIdx = Math.min(state.historyIdx, state.history.length - 1);
       await fetchTree({ silent: true, refit: false });
@@ -3776,7 +3836,6 @@ if (btnLang) {
     }
     syncModeControls();
     updateAuthUI();
-    updateBranchDropdown(state.treeData?.featured_roots || []);
     if (state.compareActive) {
       syncCompareUI();
       renderConnectionDrawer();
@@ -3916,7 +3975,10 @@ window.addEventListener('hashchange', async () => {
   if (!state.focusId || !state.graph.personById.has(state.focusId)) {
     state.focusId = state.rootId;
     normalizedInvalidHash = true;
+  } else if (state.urlHadFocus) {
+    saveLastFocus(state.focusId);
   }
+  state.urlHadFocus = false;
   if (state.selectedId && !state.graph.personById.has(state.selectedId)) {
     state.selectedId = null;
     normalizedInvalidHash = true;
@@ -3957,27 +4019,10 @@ window.addEventListener('hashchange', async () => {
   }
 });
 
-// ---------- Auth, RBAC & Public Branch Navigation UI ----------
+// ---------- Auth & RBAC UI ----------
 function closeUserDropdown() {
   if (userDropdown) userDropdown.classList.add('hidden');
   if (btnUserMenu) btnUserMenu.setAttribute('aria-expanded', 'false');
-}
-
-function updateBranchDropdown(featuredRoots) {
-  if (!branchJumpWrap || !branchSelect) return;
-  const auth = getAuthState();
-  if (auth.role !== 'public' || !Array.isArray(featuredRoots) || featuredRoots.length === 0) {
-    branchJumpWrap.classList.add('hidden');
-    return;
-  }
-  branchJumpWrap.classList.remove('hidden');
-  const placeholder = `<option value="">${esc(t('toolbar.branch_placeholder'))}</option>`;
-  const opts = featuredRoots.map(r => {
-    const yrs = (r.birth_year || r.death_year) ? ` (${r.birth_year || '?'}–${r.death_year || '?'})` : '';
-    const sel = r.id === state.focusId ? ' selected' : '';
-    return `<option value="${r.id}"${sel}>${esc(r.display_name)}${esc(yrs)}</option>`;
-  }).join('');
-  branchSelect.innerHTML = placeholder + opts;
 }
 
 function updateAuthUI() {
@@ -4009,18 +4054,19 @@ function updateAuthUI() {
     closeUserDropdown();
     closeQuickAdd();
   }
-  updateBranchDropdown(state.treeData?.featured_roots || []);
 }
 
 async function performLogout() {
   closeUserDropdown();
   setMobileMenuOpen(false);
+  clearLastFocus(LAST_FOCUS_KEY_AUTH);
   try {
     await apiFetch('/api/auth/logout', { method: 'POST' });
   } catch {}
   await fetchAuthMe();
   resetCompareStateOnly();
   state.focusId = null;
+  state.urlHadFocus = false;
   state.selectedId = null;
   state.selectedDetail = null;
   state.history = [];
@@ -4047,6 +4093,7 @@ async function handlePostLogin(user) {
   resetCompareStateOnly();
   updateAuthUI();
   state.focusId = null;
+  state.urlHadFocus = false;
   state.selectedId = null;
   state.history = [];
   state.historyIdx = -1;
@@ -4062,10 +4109,12 @@ async function handlePostLogin(user) {
 configureAuthCallbacks({
   showToast,
   onSessionExpired: async () => {
+    clearLastFocus(LAST_FOCUS_KEY_AUTH);
     resetCompareStateOnly();
     setAuthState({ role: 'public', user: null, csrfToken: null });
     updateAuthUI();
     state.focusId = null;
+    state.urlHadFocus = false;
     state.selectedId = null;
     closeInspector();
     await fetchTree({ silent: true, refit: true });
@@ -4075,17 +4124,6 @@ configureAuthCallbacks({
     promptForcedPasswordChange();
   },
 });
-
-if (branchSelect) {
-  branchSelect.addEventListener('change', () => {
-    const pid = Number(branchSelect.value);
-    if (!pid) return;
-    setMobileMenuOpen(false);
-    const isDesktop = window.innerWidth > 768;
-    if (!isDesktop) closeInspector();
-    setFocus(pid, { pushHistory: true, select: isDesktop, fit: false });
-  });
-}
 
 if (btnPrivacyInfo) {
   btnPrivacyInfo.addEventListener('click', () => {
@@ -4455,6 +4493,7 @@ function exitCompareMode({ focusPersonId = null, restoreMode = null } = {}) {
   state.mode = targetMode;
   if (prevPrimary && state.graph?.personById.has(prevPrimary)) {
     state.focusId = prevPrimary;
+    saveLastFocus(prevPrimary);
   }
   rebuildLayout({ recenter: true, fit: targetMode === 'fan' });
 }

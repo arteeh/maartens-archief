@@ -685,7 +685,6 @@ export function openAdminModal({ graph, onSettingsSaved } = {}) {
     const s = settingsCache.privacy_summary;
     const deceasedPersons = graph ? (Array.isArray(graph.persons) ? graph.persons : [...graph.personById.values()]).filter(p => !p.is_living) : [];
     let selectedPublicRoot = settingsCache.public_root_person_id || '';
-    let featuredIds = [...(settingsCache.public_featured_roots || [])];
 
     function personLabelById(id) {
       const p = graph?.personById?.get(Number(id));
@@ -731,16 +730,8 @@ export function openAdminModal({ graph, onSettingsSaved } = {}) {
         </div>
 
         <div class="form-group">
-          <label>${esc(t('admin.featured_roots_label'))}</label>
-          <div class="tag-pills" id="adm-featured-pills"></div>
-          <input type="search" id="adm-featured-search" placeholder="${esc(t('admin.featured_add_placeholder'))}" autocomplete="off">
-          <div class="admin-search-list hidden" id="adm-featured-results"></div>
-          <span class="field-hint">${esc(t('admin.featured_roots_hint'))}</span>
-        </div>
-
-        <div class="form-group">
           <label for="adm-privacy-contact">${esc(t('admin.privacy_contact_label'))}</label>
-          <textarea id="adm-privacy-contact" rows="2" maxlength="1000" placeholder="${esc(t('admin.privacy_contact_placeholder'))}">${esc(settingsCache.privacy_contact_text || '')}</textarea>
+          <textarea id="adm-privacy-contact" rows="3" maxlength="1000" placeholder="${esc(t('admin.privacy_contact_placeholder'))}">${esc(settingsCache.privacy_contact_text || '')}</textarea>
         </div>
 
         <div class="form-error hidden" id="adm-privacy-error"></div>
@@ -757,28 +748,6 @@ export function openAdminModal({ graph, onSettingsSaved } = {}) {
         .filter(p => (p.display_name || '').toLowerCase().includes(q) || String(p.id) === q)
         .slice(0, 12);
     }
-
-    function renderFeaturedPills() {
-      const wrap = bodyEl.querySelector('#adm-featured-pills');
-      if (!featuredIds.length) {
-        wrap.innerHTML = '<span class="rel-hint">—</span>';
-        return;
-      }
-      wrap.innerHTML = featuredIds.map(id => `
-        <span class="tag-pill">
-          #${esc(id)} ${esc(personLabelById(id))}
-          <button type="button" class="tag-pill-x" data-rem-feat="${id}" title="${esc(t('common.remove'))}">×</button>
-        </span>
-      `).join('');
-      wrap.querySelectorAll('[data-rem-feat]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const rid = Number(btn.dataset.remFeat);
-          featuredIds = featuredIds.filter(x => x !== rid);
-          renderFeaturedPills();
-        });
-      });
-    }
-    renderFeaturedPills();
 
     const rootSearch = bodyEl.querySelector('#adm-public-root-search');
     const rootRes = bodyEl.querySelector('#adm-public-root-results');
@@ -802,28 +771,6 @@ export function openAdminModal({ graph, onSettingsSaved } = {}) {
       });
     });
 
-    const featSearch = bodyEl.querySelector('#adm-featured-search');
-    const featRes = bodyEl.querySelector('#adm-featured-results');
-    featSearch.addEventListener('input', () => {
-      const matches = searchDeceased(featSearch.value).filter(p => !featuredIds.includes(p.id));
-      if (!matches.length) { featRes.classList.add('hidden'); featRes.innerHTML = ''; return; }
-      featRes.classList.remove('hidden');
-      featRes.innerHTML = matches.map(p => `
-        <button type="button" class="admin-search-item" data-add-feat="${p.id}">
-          + #${p.id} · ${esc(p.display_name)} ${p.birth_year || p.death_year ? `(${p.birth_year || '?'}–${p.death_year || '?'})` : ''}
-        </button>
-      `).join('');
-      featRes.querySelectorAll('[data-add-feat]').forEach(b => {
-        b.addEventListener('click', () => {
-          const aid = Number(b.dataset.addFeat);
-          if (!featuredIds.includes(aid)) featuredIds.push(aid);
-          renderFeaturedPills();
-          featSearch.value = '';
-          featRes.classList.add('hidden');
-        });
-      });
-    });
-
     const form = bodyEl.querySelector('#admin-privacy-form');
     const errEl = bodyEl.querySelector('#adm-privacy-error');
     form.addEventListener('submit', async (e) => {
@@ -835,7 +782,6 @@ export function openAdminModal({ graph, onSettingsSaved } = {}) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           public_root_person_id: selectedPublicRoot || null,
-          public_featured_roots: featuredIds,
           privacy_contact_text: contact,
         }),
       });

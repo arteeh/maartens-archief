@@ -356,9 +356,33 @@ function matchesIfNoneMatch(req, etag) {
 
 const COMPRESSIBLE_STATIC_EXTS = new Set(['.js', '.mjs', '.css', '.html', '.json', '.svg']);
 const STATIC_GZIP_CACHE = new Map(); // filePath -> { size, mtimeMs, gzipBuf }
+const STATIC_TRANSFORM_CACHE = new Map(); // filePath -> { size, mtimeMs, rawBuf, gzipBuf }
 const STATIC_GZIP_CACHE_MAX = 32;
 const STATIC_GZIP_MIN_BYTES = 512;
 const STATIC_GZIP_MAX_BYTES = 4 * 1024 * 1024;
+
+// Deterministic build fingerprint over all first-party public/ assets so HTML, CSS,
+// ES modules, and locale catalogs stay atomically in sync behind Cloudflare & browser caches.
+const STATIC_ASSET_HASH = (() => {
+  const hash = crypto.createHash('sha256');
+  const walk = (dir, prefix = '') => {
+    const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    for (const ent of entries) {
+      if (ent.name === 'vendor') continue; // vendor bundles carry explicit versioned filenames
+      const full = path.join(dir, ent.name);
+      const rel = prefix ? `${prefix}/${ent.name}` : ent.name;
+      if (ent.isDirectory()) walk(full, rel);
+      else if (ent.isFile()) {
+        hash.update(rel);
+        hash.update('\0');
+        hash.update(fs.readFileSync(full));
+        hash.update('\0');
+      }
+    }
+  };
+  try { walk(PUBLIC_DIR); } catch {}
+  return hash.digest('hex').slice(0, 10);
+})();
 
 function mergeVaryHeader(existing, token) {
   if (!existing) return token;
@@ -415,6 +439,60 @@ async function serveFile(req, res, filePath, cacheControl = 'no-cache', extraHea
     delete headersOut.vary;
   }
 
+  const isHead = (req.method || 'GET').toUpperCase() === 'HEAD';
+
+  if (typeof options.transform === 'function') {
+    try {
+      let cached = STATIC_TRANSFORM_CACHE.get(filePath);
+      if (!cached || cached.size !== stat.size || cached.mtimeMs !== stat.mtimeMs) {
+        const srcBuf = await fh.readFile();
+        const rawBuf = options.transform(srcBuf);
+        let gzipBuf = null;
+        if (canGzip && rawBuf.length >= STATIC_GZIP_MIN_BYTES) {
+          const level = rawBuf.length > 100_000 ? 9 : 6;
+          gzipBuf = zlib.gzipSync(rawBuf, { level });
+        }
+        cached = { size: stat.size, mtimeMs: stat.mtimeMs, rawBuf, gzipBuf };
+        STATIC_TRANSFORM_CACHE.set(filePath, cached);
+      }
+      try { await fh.close(); } catch {}
+      const useGzip = Boolean(acceptsGzip && cached.gzipBuf);
+      const etagBase = `${cached.rawBuf.length}-${Math.floor(stat.mtimeMs)}-${STATIC_ASSET_HASH}`;
+      const etag = useGzip ? `W/"${etagBase}-gz"` : `W/"${etagBase}"`;
+      if (matchesIfNoneMatch(req, etag)) {
+        res.writeHead(304, {
+          'Cache-Control': cacheControl,
+          'ETag': etag,
+          ...headersOut,
+        });
+        res.end();
+        return;
+      }
+      const payload = useGzip ? cached.gzipBuf : cached.rawBuf;
+      res.writeHead(200, {
+        'Content-Type': mimeFor(filePath),
+        ...(useGzip ? { 'Content-Encoding': 'gzip' } : {}),
+        'Content-Length': payload.length,
+        'Cache-Control': cacheControl,
+        'ETag': etag,
+        ...headersOut,
+      });
+      res.end(isHead ? undefined : payload);
+      return;
+    } catch (err) {
+      try { await fh.close(); } catch {}
+      if (!res.headersSent) {
+        res.writeHead(500, {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Cache-Control': 'private, no-store',
+          ...(extraHeaders.Vary ? { Vary: extraHeaders.Vary } : {}),
+        });
+        res.end('Internal server error');
+      }
+      return;
+    }
+  }
+
   const etag = acceptsGzip
     ? `W/"${stat.size}-${Math.floor(stat.mtimeMs)}-gz"`
     : `W/"${stat.size}-${Math.floor(stat.mtimeMs)}"`;
@@ -429,8 +507,6 @@ async function serveFile(req, res, filePath, cacheControl = 'no-cache', extraHea
     res.end();
     return;
   }
-
-  const isHead = (req.method || 'GET').toUpperCase() === 'HEAD';
 
   if (acceptsGzip) {
     try {
@@ -3990,8 +4066,26 @@ const server = http.createServer(async (req, res) => {
       const target = safeResolve(PUBLIC_DIR, rel);
       if (!target) { res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store' }); res.end('Forbidden'); return; }
       const isImmutableVendor = /^vendor\/pixi-[^/]+\.mjs$/.test(rel);
-      const cacheControl = isImmutableVendor ? 'public, max-age=31536000, immutable' : 'no-cache';
-      return await serveFile(req, res, target, cacheControl, {}, { compress: true });
+      const hasCurrentAssetHash = rel !== 'index.html' && urlObj.searchParams.get('v') === STATIC_ASSET_HASH;
+      const cacheControl = (isImmutableVendor || hasCurrentAssetHash)
+        ? 'public, max-age=31536000, immutable'
+        : 'no-cache';
+      let transform = null;
+      if (rel === 'index.html') {
+        transform = (buf) => Buffer.from(
+          buf.toString('utf8')
+            .replace('href="/styles.css"', `href="/styles.css?v=${STATIC_ASSET_HASH}"`)
+            .replace('src="/app.js"', `src="/app.js?v=${STATIC_ASSET_HASH}"`),
+          'utf8'
+        );
+      } else if (/^[^/]+\.js$/.test(rel)) {
+        transform = (buf) => Buffer.from(
+          buf.toString('utf8')
+            .replace(/(from\s+['"]\.\/[A-Za-z0-9_-]+\.js)(['"])/g, `$1?v=${STATIC_ASSET_HASH}$2`),
+          'utf8'
+        );
+      }
+      return await serveFile(req, res, target, cacheControl, {}, { compress: true, transform });
     }
 
     sendError(res, 404, 'Not found');

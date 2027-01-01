@@ -24,6 +24,9 @@ const MONTH_ALIASES = {
 };
 
 const STORAGE_KEY = 'stamboom_lang';
+const ASSET_VER = (() => {
+  try { return new URL(import.meta.url).searchParams.get('v') || ''; } catch { return ''; }
+})();
 const catalogs = {};
 let currentLang = DEFAULT_LOCALE;
 const listeners = new Set();
@@ -41,7 +44,10 @@ function lookup(dict, key) {
 
 async function loadCatalog(lang) {
   if (catalogs[lang]) return catalogs[lang];
-  const res = await fetch(`/locales/${lang}.json`, { cache: 'no-cache' });
+  const url = ASSET_VER
+    ? `/locales/${lang}.json?v=${encodeURIComponent(ASSET_VER)}`
+    : `/locales/${lang}.json`;
+  const res = await fetch(url, { cache: ASSET_VER ? 'default' : 'no-cache' });
   if (!res.ok) throw new Error(`Failed to load locale ${lang}`);
   catalogs[lang] = await res.json();
   return catalogs[lang];
