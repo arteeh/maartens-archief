@@ -32,7 +32,7 @@
   },
   "toolbar": {
     "home_title": "Centreer op startpersoon (H)",
-    "search_placeholder": "Zoek persoon, meisjesnaam, plaats, jaar… (/)",
+    "search_placeholder": "Zoek persoon, plaats of jaar…",
     "mode_hourglass": "Focus",
     "mode_hourglass_title": "Verticale focusweergave: voorouders + partners + broers/zussen + nakomelingen (1)",
     "mode_ancestors": "Voorouders",
@@ -58,7 +58,7 @@
     "menu_heading": "Weergave & Opties",
     "view_mode_label": "Boomweergave",
     "generations_label": "Generaties",
-    "actions_label": "Navigatie & weergave",
+    "actions_label": "Navigatie & taal",
     "search_clear_title": "Zoekopdracht wissen",
     "search_placeholder_short": "Zoek persoon…",
     "public_badge": "Openbaar archief",
@@ -80,7 +80,12 @@
     "mode_ancestors_short": "Kwartierstaat omhoog",
     "mode_descendants_short": "Parenteel omlaag",
     "mode_more": "Meer",
-    "mode_more_title": "Meer weergaven (Voorouders, Nakomelingen)"
+    "mode_more_title": "Meer weergaven (Voorouders, Nakomelingen)",
+    "view_picker_title": "Boomweergave kiezen (1–6)",
+    "mode_hourglass_short": "Voorouders, partners & kinderen",
+    "mode_compass_short": "Vaderskant ← & moederskant →",
+    "mode_horizontal_short": "Breedbeeld van links naar rechts",
+    "mode_fan_short": "Concentrische kwartierstaat"
   },
   "focus": {
     "label": "Focus:",
@@ -200,7 +205,8 @@
     "rel_unknown_cap": "Onbekend",
     "edit_relationship": "Relatie bewerken",
     "edit_parent_link": "Ouderrelatie bewerken",
-    "jump_to_evidence": "Ga naar bron: {title}"
+    "jump_to_evidence": "Ga naar bron: {title}",
+    "add_relative_short": "Familielid"
   },
   "events": {
     "BIRT": "Geboorte",

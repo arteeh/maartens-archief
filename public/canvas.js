@@ -1507,7 +1507,13 @@ export class TreeCanvas {
     }
 
     if (!isNarrow && document.body.classList.contains('drawer-open')) {
-      right = Math.max(right, 404);
+      const insp = document.getElementById('inspector');
+      if (insp && !insp.classList.contains('hidden')) {
+        const r = insp.getBoundingClientRect();
+        if (r.width > 0) right = Math.max(right, Math.ceil(this.width - r.left) + 12);
+      } else {
+        right = Math.max(right, 456);
+      }
     }
 
     this._cachedInsets = { top, genTop, bottom, left, right };

@@ -41,7 +41,7 @@ const state = {
   history: [],
   historyIdx: -1,
   version: '',
-  theme: localStorage.getItem('stamboom_theme') || 'light',
+  theme: window.matchMedia?.('(prefers-color-scheme: dark)')?.matches ? 'dark' : 'light',
   showFaceTags: true,
   lightboxMedia: null,
   lightboxPersonDetail: null,
@@ -69,15 +69,15 @@ const btnMobileMenu = document.getElementById('btn-mobile-menu');
 const btnMobileMenuClose = document.getElementById('btn-mobile-menu-close');
 const mobileMenuBackdrop = document.getElementById('mobile-menu-backdrop');
 const mobileStatsPill = document.getElementById('mobile-stats-pill');
-const publicBadge = document.getElementById('public-badge');
-const statsPill = document.getElementById('stats-pill');
 const branchJumpWrap = document.getElementById('branch-jump-wrap');
 const branchSelect = document.getElementById('branch-select');
 const btnPrivacyInfo = document.getElementById('btn-privacy-info');
 const btnSignIn = document.getElementById('btn-sign-in');
 const userMenuWrap = document.getElementById('user-menu-wrap');
 const btnUserMenu = document.getElementById('btn-user-menu');
+const userChipAvatar = document.getElementById('user-chip-avatar');
 const userChipName = document.getElementById('user-chip-name');
+const userDropdownName = document.getElementById('user-dropdown-name');
 const userChipRole = document.getElementById('user-chip-role');
 const userDropdown = document.getElementById('user-dropdown');
 const menuAdminBtn = document.getElementById('menu-admin-btn');
@@ -88,17 +88,16 @@ const searchInput = document.getElementById('search-input');
 const searchClearBtn = document.getElementById('search-clear-btn');
 const searchResults = document.getElementById('search-results');
 const modeSwitcher = document.getElementById('mode-switcher');
-const btnModeMore = document.getElementById('btn-mode-more');
-const modeMoreLabel = document.getElementById('mode-more-label');
-const modeMoreMenu = document.getElementById('mode-more-menu');
+const btnViewPicker = document.getElementById('btn-view-picker');
+const viewPickerIcon = document.getElementById('view-picker-icon');
+const viewPickerLabel = document.getElementById('view-picker-label');
+const viewPickerMenu = document.getElementById('view-picker-menu');
 const depthWrap = document.getElementById('depth-wrap');
 const depthSelect = document.getElementById('depth-select');
 const btnHome = document.getElementById('btn-home');
 const btnBack = document.getElementById('btn-back');
 const btnForward = document.getElementById('btn-forward');
-const btnRefresh = document.getElementById('btn-refresh');
 const btnLang = document.getElementById('btn-lang');
-const btnTheme = document.getElementById('btn-theme');
 const focusBar = document.getElementById('focus-bar');
 const focusNameEl = document.getElementById('focus-name');
 const visibleCountEl = document.getElementById('visible-count');
@@ -111,7 +110,6 @@ const btnMinimap = document.getElementById('btn-minimap');
 
 const inspector = document.getElementById('inspector');
 const inspectorBackdrop = document.getElementById('inspector-backdrop');
-const inspIdBadge = document.getElementById('insp-id-badge');
 const btnConnect = document.getElementById('btn-connect');
 const compareBar = document.getElementById('compare-bar');
 const compareChipsEl = document.getElementById('compare-chips');
@@ -137,7 +135,6 @@ const inspConnectBtn = document.getElementById('insp-connect-btn');
 const inspAddBtn = document.getElementById('insp-add-btn');
 const inspEditBtn = document.getElementById('insp-edit-btn');
 const inspCloseBtn = document.getElementById('insp-close-btn');
-const inspCloseBtnDesktop = document.getElementById('insp-close-btn-desktop');
 const inspectorBody = document.getElementById('inspector-body');
 
 const lightbox = document.getElementById('lightbox');
@@ -306,13 +303,15 @@ function syncDefaultMinimap() {
 }
 syncDefaultMinimap();
 
+const COMPACT_HEADER_BP = 1140;
+
 function isMobileMenuOpen() {
   return !!topbar?.classList.contains('menu-open');
 }
 
 function setMobileMenuOpen(open) {
   if (!topbar) return;
-  const next = !!open && window.innerWidth <= 900;
+  const next = !!open && window.innerWidth <= COMPACT_HEADER_BP;
   topbar.classList.toggle('menu-open', next);
   if (btnMobileMenu) {
     btnMobileMenu.classList.toggle('active', next);
@@ -323,6 +322,20 @@ function setMobileMenuOpen(open) {
   }
 }
 
+function syncTopbarClearance() {
+  if (!topbar) return;
+  const r = topbar.getBoundingClientRect();
+  if (r.height > 0) {
+    const gap = window.innerWidth <= COMPACT_HEADER_BP ? 8 : 10;
+    document.documentElement.style.setProperty('--below-topbar', `${Math.ceil(r.bottom) + gap}px`);
+    treeCanvas.invalidateInsets();
+  }
+}
+if (topbar && typeof ResizeObserver !== 'undefined') {
+  new ResizeObserver(() => syncTopbarClearance()).observe(topbar);
+}
+syncTopbarClearance();
+
 function syncResponsivePlaceholder() {
   if (!searchInput) return;
   const key = window.innerWidth <= 640 ? 'toolbar.search_placeholder_short' : 'toolbar.search_placeholder';
@@ -331,25 +344,36 @@ function syncResponsivePlaceholder() {
 }
 
 window.addEventListener('resize', () => {
-  if (window.innerWidth > 900 && isMobileMenuOpen()) setMobileMenuOpen(false);
+  if (window.innerWidth > COMPACT_HEADER_BP && isMobileMenuOpen()) setMobileMenuOpen(false);
+  syncTopbarClearance();
   syncDefaultMinimap();
   syncResponsivePlaceholder();
   if (state.compareActive) positionConnectionDrawer();
 });
 
+// Automatic browser/OS light/dark mode detection (zero manual toggle)
+const darkSchemeMql = window.matchMedia?.('(prefers-color-scheme: dark)') || null;
+try { localStorage.removeItem('stamboom_theme'); } catch {}
+
+function getSystemTheme() {
+  return darkSchemeMql?.matches ? 'dark' : 'light';
+}
+
 function applyTheme(theme) {
   state.theme = theme;
   document.documentElement.setAttribute('data-theme', theme);
-  localStorage.setItem('stamboom_theme', theme);
-  const metaTheme = document.querySelector('meta[name="theme-color"]');
-  if (metaTheme) metaTheme.setAttribute('content', theme === 'dark' ? '#14171c' : '#f4f1ea');
   treeCanvas.setTheme(theme);
   if (state.compareActive) {
     renderCompareChips();
     renderConnectionDrawer();
   }
 }
-applyTheme(state.theme);
+applyTheme(getSystemTheme());
+if (darkSchemeMql) {
+  const onSchemeChange = () => applyTheme(getSystemTheme());
+  if (darkSchemeMql.addEventListener) darkSchemeMql.addEventListener('change', onSchemeChange);
+  else if (darkSchemeMql.addListener) darkSchemeMql.addListener(onSchemeChange);
+}
 
 // ---------- URL Hash State ----------
 function parseCompareParam(raw) {
@@ -656,7 +680,6 @@ function updateStatsPill(st) {
     media: formatNumber(st.media),
     evidence: formatNumber(st.evidence),
   });
-  statsPill.textContent = txt;
   if (mobileStatsPill) mobileStatsPill.textContent = txt;
 }
 
@@ -840,7 +863,6 @@ async function loadPersonDetail(personId) {
   if (inspectorBackdrop) inspectorBackdrop.classList.remove('hidden');
   document.body.classList.add('drawer-open');
   treeCanvas.invalidateInsets();
-  inspIdBadge.textContent = `ID #${personId}`;
   inspectorBody.innerHTML = `<div class="empty-state">${esc(t('app.loading'))}</div>`;
 
   try {
@@ -857,8 +879,6 @@ async function loadPersonDetail(personId) {
 
 function renderInspector(detail) {
   const { person: p, media, evidence, remarks = [] } = detail;
-  inspIdBadge.textContent = `${t('inspector.person_kicker')} #${p.id}`;
-  inspIdBadge.title = p.geni_id ? `SQLite ID #${p.id} · Geni ${p.geni_id}` : `SQLite ID #${p.id}`;
 
   const sexTag = p.sex === 'M'
     ? `<span class="tag tag-male">${esc(t('common.male'))}</span>`
@@ -3521,8 +3541,9 @@ function runSearch(query) {
 }
 
 function syncSearchClear() {
-  if (!searchClearBtn) return;
-  searchClearBtn.classList.toggle('hidden', !searchInput.value.length);
+  const hasVal = !!searchInput.value.length;
+  searchInput.parentElement?.classList.toggle('has-value', hasVal);
+  if (searchClearBtn) searchClearBtn.classList.toggle('hidden', !hasVal);
 }
 
 function renderSearchDropdown() {
@@ -3626,31 +3647,40 @@ if (mobileMenuBackdrop) {
   mobileMenuBackdrop.addEventListener('click', () => setMobileMenuOpen(false));
 }
 
-const SECONDARY_MODES = new Set(['ancestors', 'descendants']);
-
-function closeModeMoreMenu() {
-  if (modeMoreMenu) modeMoreMenu.classList.add('hidden');
-  if (btnModeMore) btnModeMore.setAttribute('aria-expanded', 'false');
+function closeViewPickerMenu() {
+  if (viewPickerMenu) viewPickerMenu.classList.add('hidden');
+  if (btnViewPicker) btnViewPicker.setAttribute('aria-expanded', 'false');
 }
 
 function syncModeControls() {
   const isComparing = state.compareActive;
-  for (const btn of modeSwitcher.querySelectorAll('[data-mode]')) {
-    btn.classList.toggle('active', !isComparing && btn.dataset.mode === state.mode);
+  if (modeSwitcher) {
+    for (const btn of modeSwitcher.querySelectorAll('[data-mode]')) {
+      btn.classList.toggle('active', !isComparing && btn.dataset.mode === state.mode);
+    }
   }
-  const isSecondary = !isComparing && SECONDARY_MODES.has(state.mode);
-  if (btnModeMore) btnModeMore.classList.toggle('active', isSecondary);
-  if (modeMoreLabel) {
-    modeMoreLabel.textContent = isSecondary
-      ? t(`toolbar.mode_${state.mode}`)
-      : t('toolbar.mode_more');
+  let activeMenuItem = null;
+  if (viewPickerMenu) {
+    for (const item of viewPickerMenu.querySelectorAll('[data-mode]')) {
+      const active = !isComparing && item.dataset.mode === state.mode;
+      item.classList.toggle('active', active);
+      item.setAttribute('aria-checked', String(active));
+      if (item.dataset.mode === state.mode) activeMenuItem = item;
+    }
+  }
+  if (viewPickerLabel) {
+    viewPickerLabel.textContent = t(`toolbar.mode_${state.mode}`);
+  }
+  if (viewPickerIcon && activeMenuItem) {
+    const srcSvg = activeMenuItem.querySelector('.view-menu-icon svg');
+    if (srcSvg) viewPickerIcon.innerHTML = srcSvg.outerHTML;
   }
   if (btnConnect) btnConnect.classList.toggle('active', isComparing);
 }
 
 function setMode(newMode) {
   if (!VALID_MODES.includes(newMode)) return;
-  closeModeMoreMenu();
+  closeViewPickerMenu();
   setMobileMenuOpen(false);
   if (state.compareActive) {
     exitCompareMode({ focusPersonId: state.compareIds[0] || state.focusId, restoreMode: newMode });
@@ -3662,23 +3692,28 @@ function setMode(newMode) {
   rebuildLayout({ recenter: false, fit: newMode === 'fan' ? true : 'smart' });
 }
 
-for (const btn of modeSwitcher.querySelectorAll('[data-mode]')) {
-  btn.addEventListener('click', () => {
-    setMode(btn.dataset.mode);
-  });
+if (modeSwitcher) {
+  for (const btn of modeSwitcher.querySelectorAll('[data-mode]')) {
+    btn.addEventListener('click', () => setMode(btn.dataset.mode));
+  }
+}
+if (viewPickerMenu) {
+  for (const item of viewPickerMenu.querySelectorAll('[data-mode]')) {
+    item.addEventListener('click', () => setMode(item.dataset.mode));
+  }
 }
 
-if (btnModeMore && modeMoreMenu) {
-  btnModeMore.addEventListener('click', (e) => {
+if (btnViewPicker && viewPickerMenu) {
+  btnViewPicker.addEventListener('click', (e) => {
     e.stopPropagation();
-    const opening = modeMoreMenu.classList.contains('hidden');
+    const opening = viewPickerMenu.classList.contains('hidden');
     closeUserDropdown();
-    modeMoreMenu.classList.toggle('hidden', !opening);
-    btnModeMore.setAttribute('aria-expanded', opening ? 'true' : 'false');
+    viewPickerMenu.classList.toggle('hidden', !opening);
+    btnViewPicker.setAttribute('aria-expanded', opening ? 'true' : 'false');
   });
   document.addEventListener('click', (e) => {
-    if (!modeMoreMenu.classList.contains('hidden') && !btnModeMore.contains(e.target) && !modeMoreMenu.contains(e.target)) {
-      closeModeMoreMenu();
+    if (!viewPickerMenu.classList.contains('hidden') && !btnViewPicker.contains(e.target) && !viewPickerMenu.contains(e.target)) {
+      closeViewPickerMenu();
     }
   });
 }
@@ -3719,11 +3754,7 @@ btnForward.addEventListener('click', () => {
   }
 });
 
-btnRefresh.addEventListener('click', () => {
-  setMobileMenuOpen(false);
-  fetchTree({ silent: false });
-});
-btnTheme.addEventListener('click', () => applyTheme(state.theme === 'light' ? 'dark' : 'light'));
+
 
 function syncLangButton() {
   if (btnLang) btnLang.textContent = getLocale().toUpperCase();
@@ -3806,7 +3837,6 @@ inspEditBtn.addEventListener('click', () => {
   if (isAdmin() && state.selectedDetail) openEditPersonModal(state.selectedDetail);
 });
 inspCloseBtn.addEventListener('click', () => closeInspector());
-if (inspCloseBtnDesktop) inspCloseBtnDesktop.addEventListener('click', () => closeInspector());
 if (inspectorBackdrop) inspectorBackdrop.addEventListener('click', () => closeInspector());
 
 // Keyboard shortcuts
@@ -3814,7 +3844,7 @@ window.addEventListener('keydown', (e) => {
   const inInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
   if (e.key === 'Escape') {
     if (comparePicker && !comparePicker.classList.contains('hidden')) return closeComparePicker();
-    if (modeMoreMenu && !modeMoreMenu.classList.contains('hidden')) return closeModeMoreMenu();
+    if (viewPickerMenu && !viewPickerMenu.classList.contains('hidden')) return closeViewPickerMenu();
     if (!lightbox.classList.contains('hidden')) return closeLightbox();
     if (!formModal.classList.contains('hidden')) return closeFormModal();
     if (isMobileMenuOpen()) return setMobileMenuOpen(false);
@@ -3958,7 +3988,6 @@ function updateAuthUI() {
   document.body.dataset.role = role;
   treeCanvas.setAllowEdit(admin);
 
-  if (publicBadge) publicBadge.classList.toggle('hidden', authed);
   if (focusPrivacyPill) focusPrivacyPill.classList.toggle('hidden', authed);
   if (btnPrivacyInfo) btnPrivacyInfo.classList.toggle('hidden', authed);
   if (btnSignIn) btnSignIn.classList.toggle('hidden', authed);
@@ -3968,7 +3997,10 @@ function updateAuthUI() {
   if (inspEditBtn) inspEditBtn.classList.toggle('hidden', !admin);
 
   if (authed && user) {
-    if (userChipName) userChipName.textContent = user.display_name || user.username;
+    const label = user.display_name || user.username || '';
+    if (userChipName) userChipName.textContent = label;
+    if (userDropdownName) userDropdownName.textContent = label;
+    if (userChipAvatar) userChipAvatar.textContent = label.trim().charAt(0).toUpperCase() || '?';
     if (userChipRole) {
       userChipRole.textContent = admin ? t('auth.role_admin') : t('auth.role_reader');
       userChipRole.className = `user-chip-role role-${role}`;
@@ -4073,6 +4105,7 @@ if (btnSignIn) {
 if (btnUserMenu) {
   btnUserMenu.addEventListener('click', (e) => {
     e.stopPropagation();
+    closeViewPickerMenu();
     const isOpen = !userDropdown.classList.contains('hidden');
     userDropdown.classList.toggle('hidden', isOpen);
     btnUserMenu.setAttribute('aria-expanded', String(!isOpen));
@@ -4846,6 +4879,7 @@ if (connDrawerHead) {
 initI18n()
   .then(async () => {
     syncLangButton();
+    syncModeControls();
     const authInfo = await fetchAuthMe();
     updateAuthUI();
     readHash();
@@ -4856,5 +4890,5 @@ initI18n()
     await fetchTree({ silent: true, refit: true });
   })
   .catch(err => {
-    statsPill.textContent = `Error: ${err.message}`;
+    showToast(`Error: ${err.message}`);
   });

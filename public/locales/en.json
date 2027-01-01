@@ -32,7 +32,7 @@
   },
   "toolbar": {
     "home_title": "Center on root person (H)",
-    "search_placeholder": "Search person, maiden name, place, year… (/)",
+    "search_placeholder": "Search person, place, or year…",
     "mode_hourglass": "Focus",
     "mode_hourglass_title": "Vertical focus view: ancestors + spouses + siblings + descendants (1)",
     "mode_ancestors": "Ancestors",
@@ -58,7 +58,7 @@
     "menu_heading": "View & Controls",
     "view_mode_label": "Tree view",
     "generations_label": "Generations",
-    "actions_label": "Navigation & display",
+    "actions_label": "Navigation & language",
     "search_clear_title": "Clear search",
     "search_placeholder_short": "Search family…",
     "public_badge": "Public Archive",
@@ -80,7 +80,12 @@
     "mode_ancestors_short": "Upward pedigree",
     "mode_descendants_short": "Downward lineage",
     "mode_more": "More",
-    "mode_more_title": "More tree views (Ancestors, Descendants)"
+    "mode_more_title": "More tree views (Ancestors, Descendants)",
+    "view_picker_title": "Switch tree view (1–6)",
+    "mode_hourglass_short": "Ancestors, partners & children",
+    "mode_compass_short": "Paternal ← & maternal →",
+    "mode_horizontal_short": "Widescreen left-to-right tree",
+    "mode_fan_short": "Concentric ancestor sunburst"
   },
   "focus": {
     "label": "Focus:",
@@ -200,7 +205,8 @@
     "rel_unknown_cap": "Unknown",
     "edit_relationship": "Edit relationship",
     "edit_parent_link": "Edit parent relationship",
-    "jump_to_evidence": "Jump to evidence: {title}"
+    "jump_to_evidence": "Jump to evidence: {title}",
+    "add_relative_short": "Relative"
   },
   "events": {
     "BIRT": "Birth",
