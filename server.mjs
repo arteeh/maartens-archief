@@ -352,7 +352,22 @@ function matchesIfNoneMatch(req, etag) {
   return false;
 }
 
-async function serveFile(req, res, filePath, cacheControl = 'no-cache', extraHeaders = {}) {
+const COMPRESSIBLE_STATIC_EXTS = new Set(['.js', '.mjs', '.css', '.html', '.json', '.svg']);
+const STATIC_GZIP_CACHE = new Map(); // filePath -> { size, mtimeMs, gzipBuf }
+const STATIC_GZIP_CACHE_MAX = 32;
+const STATIC_GZIP_MIN_BYTES = 512;
+const STATIC_GZIP_MAX_BYTES = 4 * 1024 * 1024;
+
+function mergeVaryHeader(existing, token) {
+  if (!existing) return token;
+  const parts = String(existing).split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.some((p) => p.toLowerCase() === token.toLowerCase())) {
+    parts.push(token);
+  }
+  return parts.join(', ');
+}
+
+async function serveFile(req, res, filePath, cacheControl = 'no-cache', extraHeaders = {}, options = {}) {
   let fh;
   let stat;
   try {
@@ -384,16 +399,77 @@ async function serveFile(req, res, filePath, cacheControl = 'no-cache', extraHea
     return;
   }
 
-  const etag = `W/"${stat.size}-${Math.floor(stat.mtimeMs)}"`;
+  const ext = path.extname(filePath).toLowerCase();
+  const canGzip = Boolean(
+    options && options.compress &&
+    COMPRESSIBLE_STATIC_EXTS.has(ext) &&
+    stat.size >= STATIC_GZIP_MIN_BYTES &&
+    stat.size <= STATIC_GZIP_MAX_BYTES
+  );
+  const acceptsGzip = canGzip && /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
+  const headersOut = { ...extraHeaders };
+  if (canGzip) {
+    headersOut.Vary = mergeVaryHeader(headersOut.Vary || headersOut.vary, 'Accept-Encoding');
+    delete headersOut.vary;
+  }
+
+  const etag = acceptsGzip
+    ? `W/"${stat.size}-${Math.floor(stat.mtimeMs)}-gz"`
+    : `W/"${stat.size}-${Math.floor(stat.mtimeMs)}"`;
+
   if (matchesIfNoneMatch(req, etag)) {
     try { await fh.close(); } catch {}
     res.writeHead(304, {
       'Cache-Control': cacheControl,
       'ETag': etag,
-      ...extraHeaders,
+      ...headersOut,
     });
     res.end();
     return;
+  }
+
+  const isHead = (req.method || 'GET').toUpperCase() === 'HEAD';
+
+  if (acceptsGzip) {
+    try {
+      let cached = STATIC_GZIP_CACHE.get(filePath);
+      if (!cached || cached.size !== stat.size || cached.mtimeMs !== stat.mtimeMs) {
+        const rawBuf = await fh.readFile();
+        const level = stat.size > 100_000 ? 9 : 6;
+        const gzipBuf = zlib.gzipSync(rawBuf, { level });
+        cached = { size: stat.size, mtimeMs: stat.mtimeMs, gzipBuf };
+        if (STATIC_GZIP_CACHE.size >= STATIC_GZIP_CACHE_MAX) {
+          const oldestKey = STATIC_GZIP_CACHE.keys().next().value;
+          if (oldestKey !== undefined) STATIC_GZIP_CACHE.delete(oldestKey);
+        }
+        STATIC_GZIP_CACHE.set(filePath, cached);
+      }
+      try { await fh.close(); } catch {}
+      res.writeHead(200, {
+        'Content-Type': mimeFor(filePath),
+        'Content-Encoding': 'gzip',
+        'Content-Length': cached.gzipBuf.length,
+        'Cache-Control': cacheControl,
+        'ETag': etag,
+        ...headersOut,
+      });
+      if (isHead) {
+        res.end();
+      } else {
+        res.end(cached.gzipBuf);
+      }
+      return;
+    } catch (err) {
+      try { await fh.close(); } catch {}
+      if (!res.headersSent) {
+        res.writeHead(500, {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Cache-Control': 'private, no-store',
+        });
+        res.end('Internal server error');
+      }
+      return;
+    }
   }
 
   res.writeHead(200, {
@@ -401,10 +477,10 @@ async function serveFile(req, res, filePath, cacheControl = 'no-cache', extraHea
     'Content-Length': stat.size,
     'Cache-Control': cacheControl,
     'ETag': etag,
-    ...extraHeaders,
+    ...headersOut,
   });
 
-  if ((req.method || 'GET').toUpperCase() === 'HEAD') {
+  if (isHead) {
     try { await fh.close(); } catch {}
     res.end();
     return;
@@ -3908,7 +3984,9 @@ const server = http.createServer(async (req, res) => {
       const rel = pathname === '/' ? 'index.html' : pathname.slice(1);
       const target = safeResolve(PUBLIC_DIR, rel);
       if (!target) { res.writeHead(403); res.end('Forbidden'); return; }
-      return await serveFile(req, res, target, 'no-cache');
+      const isImmutableVendor = /^vendor\/pixi-[^/]+\.mjs$/.test(rel);
+      const cacheControl = isImmutableVendor ? 'public, max-age=31536000, immutable' : 'no-cache';
+      return await serveFile(req, res, target, cacheControl, {}, { compress: true });
     }
 
     sendError(res, 404, 'Not found');
