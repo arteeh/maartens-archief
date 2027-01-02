@@ -606,7 +606,7 @@
     "done_title": "Exit compare mode",
     "remove_person_title": "Remove {name}",
     "picker_placeholder": "Search person to connect…",
-    "picker_placeholder_with": "Search someone to connect with {name}…",
+    "picker_placeholder_with": "Connect with {name}…",
     "picker_suggestions": "Quick suggestions",
     "picker_hint": "Pick at least 2 people to merge their trees and trace connections.",
     "picker_no_matches": "No matching people found.",

@@ -606,7 +606,7 @@
     "done_title": "Vergelijkingsmodus verlaten",
     "remove_person_title": "{name} verwijderen",
     "picker_placeholder": "Zoek persoon om te verbinden…",
-    "picker_placeholder_with": "Zoek iemand om te verbinden met {name}…",
+    "picker_placeholder_with": "Verbinden met {name}…",
     "picker_suggestions": "Snelle suggesties",
     "picker_hint": "Kies minimaal 2 personen om hun stambomen samen te voegen en verbindingen te zien.",
     "picker_no_matches": "Geen overeenkomende personen gevonden.",

@@ -240,6 +240,8 @@ function formatUrlHost(url) {
 const treeCanvas = new TreeCanvas(canvasEl, minimapEl, {
   onSelectPerson(personId) {
     setMobileMenuOpen(false);
+    closeViewPickerMenu();
+    closeComparePicker();
     closeQuickAdd();
     selectPerson(personId, { pan: false });
   },
@@ -272,7 +274,7 @@ const treeCanvas = new TreeCanvas(canvasEl, minimapEl, {
     if (state.quickAdd) positionQuickAddOverlay();
   },
   onBackgroundClick() {
-    closeModeMoreMenu();
+    closeViewPickerMenu();
     closeComparePicker();
     if (isMobileMenuOpen()) {
       setMobileMenuOpen(false);
@@ -296,7 +298,7 @@ const treeCanvas = new TreeCanvas(canvasEl, minimapEl, {
 let minimapUserToggled = false;
 function syncDefaultMinimap() {
   if (minimapUserToggled) return;
-  const shouldShow = window.innerWidth >= 768;
+  const shouldShow = window.innerWidth > 768;
   treeCanvas.setMinimapVisible(shouldShow);
   btnMinimap.classList.toggle('active', shouldShow);
 }
@@ -311,6 +313,7 @@ function isMobileMenuOpen() {
 function setMobileMenuOpen(open) {
   if (!topbar) return;
   const next = !!open && window.innerWidth <= COMPACT_HEADER_BP;
+  if (next) closeComparePicker();
   topbar.classList.toggle('menu-open', next);
   if (btnMobileMenu) {
     btnMobileMenu.classList.toggle('active', next);
@@ -4218,6 +4221,7 @@ function resetCompareStateOnly() {
   if (compareBar) compareBar.classList.add('hidden');
   if (connectionDrawer) connectionDrawer.classList.add('hidden');
   if (btnConnect) btnConnect.classList.remove('active');
+  document.body.classList.remove('compare-active');
 }
 
 function setCompareDrawerCollapsed(collapsed) {
@@ -4237,7 +4241,9 @@ function setCompareDrawerCollapsed(collapsed) {
 function syncCompareUI() {
   if (!compareBar) return;
   const active = state.compareActive;
+  document.body.classList.toggle('compare-active', active);
   compareBar.classList.toggle('hidden', !active);
+  if (focusBar && active) focusBar.classList.add('hidden');
   if (btnConnect) btnConnect.classList.toggle('active', active);
   if (!active) {
     if (connectionDrawer) connectionDrawer.classList.add('hidden');
@@ -4270,13 +4276,22 @@ function syncCompareUI() {
 
 function positionConnectionDrawer() {
   if (!connectionDrawer || connectionDrawer.classList.contains('hidden')) return;
-  if (window.innerWidth <= 768) {
-    connectionDrawer.style.top = '';
-    return;
-  }
   const barRect = compareBar && !compareBar.classList.contains('hidden')
     ? compareBar.getBoundingClientRect()
     : null;
+  if (window.innerWidth <= 768) {
+    connectionDrawer.style.top = '';
+    if (barRect && barRect.bottom > 0) {
+      const avail = Math.max(160, Math.floor(window.innerHeight - barRect.bottom - 86));
+      const capped = Math.min(Math.floor(window.innerHeight * 0.54), avail);
+      connectionDrawer.style.maxHeight = `${capped}px`;
+    } else {
+      connectionDrawer.style.maxHeight = '';
+    }
+    treeCanvas.invalidateInsets();
+    return;
+  }
+  connectionDrawer.style.maxHeight = '';
   const topPx = barRect && barRect.bottom > 0 ? Math.ceil(barRect.bottom) + 10 : 156;
   connectionDrawer.style.top = `${topPx}px`;
   treeCanvas.invalidateInsets();
@@ -4301,6 +4316,7 @@ function renderCompareChips() {
 
   for (const btn of compareChipsEl.querySelectorAll('[data-chip-pan]')) {
     btn.addEventListener('click', () => {
+      closeComparePicker();
       const pid = Number(btn.dataset.chipPan);
       const scale = Math.max(treeCanvas.cam.scale, 0.85);
       treeCanvas.centerOnPerson(pid, scale, 340);
@@ -4346,7 +4362,7 @@ function getCompareSuggestions() {
       push(family.partner1_id, t('connect.edge_parent'));
       push(family.partner2_id, t('connect.edge_parent'));
       for (const ch of state.graph.childrenByFam.get(family.id) || []) {
-        push(ch.child_id, t('inspector.siblings'));
+        push(ch.child_id, t('inspector.sibling'));
       }
     }
   }
@@ -4418,10 +4434,20 @@ function renderComparePickerResults() {
 
 function openComparePicker() {
   if (!comparePicker || state.compareIds.length >= 6) return;
-  closeModeMoreMenu();
+  closeViewPickerMenu();
   closeUserDropdown();
   setMobileMenuOpen(false);
+  if (window.innerWidth <= 768 && !state.compareDrawerCollapsed) {
+    setCompareDrawerCollapsed(true);
+  }
+  comparePicker.classList.remove('align-right');
   comparePicker.classList.remove('hidden');
+  if (window.innerWidth > 768) {
+    const r = comparePicker.getBoundingClientRect();
+    if (r.right > window.innerWidth - 12) {
+      comparePicker.classList.add('align-right');
+    }
+  }
   if (comparePickerInput) {
     const anchor = state.graph?.personById.get(state.compareIds[0]);
     comparePickerInput.placeholder = (state.compareIds.length === 1 && anchor)
@@ -4430,7 +4456,9 @@ function openComparePicker() {
     comparePickerInput.value = '';
     comparePickerIdx = 0;
     renderComparePickerResults();
-    requestAnimationFrame(() => comparePickerInput.focus());
+    if (window.innerWidth > 768) {
+      requestAnimationFrame(() => comparePickerInput.focus());
+    }
   }
 }
 
@@ -4442,7 +4470,7 @@ async function enterCompareMode(initialIds = [], { openPicker = false, fit = tru
   if (!state.graph) return;
   setMobileMenuOpen(false);
   closeQuickAdd();
-  closeModeMoreMenu();
+  closeViewPickerMenu();
 
   if (!state.compareActive) {
     state.comparePreMode = VALID_MODES.includes(state.mode) ? state.mode : 'hourglass';

@@ -1449,7 +1449,7 @@ export class TreeCanvas {
 
   getViewportInsets(force = false) {
     if (!force && this._cachedInsets) return this._cachedInsets;
-    const isNarrow = this.width < 768;
+    const isNarrow = this.width <= 768;
     let top = isNarrow ? 64 : 74;
     let genTop = top;
     let bottom = isNarrow ? 64 : 68;
@@ -1497,10 +1497,10 @@ export class TreeCanvas {
       const r = connDrawer.getBoundingClientRect();
       if (r.width > 0 && r.height > 0) {
         if (isNarrow) {
-          if (!connDrawer.classList.contains('collapsed')) {
-            bottom = Math.max(bottom, Math.ceil((this.height - r.top) + 10));
-          }
-        } else {
+          const needBottom = Math.ceil((this.height - r.top) + 10);
+          const capBottom = Math.floor(this.height * 0.45);
+          bottom = Math.max(bottom, connDrawer.classList.contains('collapsed') ? needBottom : Math.min(needBottom, capBottom));
+        } else if (!connDrawer.classList.contains('collapsed')) {
           left = Math.max(left, Math.ceil(r.right + 14));
         }
       }
