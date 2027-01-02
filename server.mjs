@@ -34,7 +34,15 @@ import {
   stripGeniFromPublicText,
 } from './privacy.mjs';
 import { analyzeConnections } from './connection.mjs';
-import { buildOpenApiSpec, buildLlmsTxt, ROBOTS_TXT } from './openapi.mjs';
+import {
+  buildOpenApiSpec,
+  buildLlmsTxt,
+  buildApiDirectoryJson,
+  buildApiDirectoryHtml,
+  prefersHtmlAccept,
+  DISCOVERY_LINK_HEADER,
+  ROBOTS_TXT,
+} from './openapi.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -383,6 +391,9 @@ const STATIC_ASSET_HASH = (() => {
   try { walk(PUBLIC_DIR); } catch {}
   return hash.digest('hex').slice(0, 10);
 })();
+
+const API_DIR_JSON_BUF = Buffer.from(JSON.stringify(buildApiDirectoryJson(), null, 2), 'utf8');
+const API_DIR_HTML_BUF = Buffer.from(buildApiDirectoryHtml({ assetHash: STATIC_ASSET_HASH }), 'utf8');
 
 function mergeVaryHeader(existing, token) {
   if (!existing) return token;
@@ -1957,6 +1968,24 @@ const server = http.createServer(async (req, res) => {
     const reqAuth = auth.resolveRequestAuth(req, PROXY_OPTS);
     const role = reqAuth.role; // 'public' | 'reader' | 'admin'
     const mediaCacheControl = role === 'public' ? 'private, max-age=300' : 'private, no-store';
+
+    // ---------- Public Auth-Independent API Discovery ----------
+    if ((pathname === '/api' || pathname === '/api/') && (method === 'GET' || method === 'HEAD')) {
+      if (role === 'public') {
+        if (!(await applyPublicThrottle(publicApiThrottle, clientIpBucket, req, res))) return;
+      }
+      const wantsHtml = prefersHtmlAccept(req.headers.accept);
+      const buf = wantsHtml ? API_DIR_HTML_BUF : API_DIR_JSON_BUF;
+      res.writeHead(200, {
+        'Content-Type': wantsHtml ? 'text/html; charset=utf-8' : 'application/json; charset=utf-8',
+        'Content-Length': buf.length,
+        'Cache-Control': 'public, max-age=300',
+        'Vary': 'Accept',
+        'Link': DISCOVERY_LINK_HEADER,
+      });
+      res.end(method === 'HEAD' ? undefined : buf);
+      return;
+    }
 
     // Reject explicitly supplied invalid/revoked Bearer tokens on API/media routes
     if (reqAuth.invalidBearer && (pathname.startsWith('/api/') || isMediaPath)) {
@@ -4085,7 +4114,8 @@ const server = http.createServer(async (req, res) => {
           'utf8'
         );
       }
-      return await serveFile(req, res, target, cacheControl, {}, { compress: true, transform });
+      const extraHeaders = rel === 'index.html' ? { Link: DISCOVERY_LINK_HEADER } : {};
+      return await serveFile(req, res, target, cacheControl, extraHeaders, { compress: true, transform });
     }
 
     sendError(res, 404, 'Not found');

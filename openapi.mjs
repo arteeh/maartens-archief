@@ -1,5 +1,6 @@
 /**
  * Public read-only API discovery assets for Maartens Archief:
+ *   - GET /api & /api/       (auth-independent public API discovery pointer: JSON or HTML)
  *   - GET /api/openapi.json  (OpenAPI 3.1.0 — public read-only endpoints ONLY)
  *   - GET /llms.txt          (concise guide for LLM agents & genealogy researchers)
  *   - GET /robots.txt        (welcoming crawler rules)
@@ -8,6 +9,110 @@
  *   - Never document /api/auth/*, /api/admin/*, or any mutating methods (POST/PUT/PATCH/DELETE).
  *   - Use only generic historical/deceased examples; never hardcode living individuals or private info.
  */
+
+export const DISCOVERY_LINK_HEADER = '</llms.txt>; rel="alternate"; type="text/plain", </api/openapi.json>; rel="service-desc"; type="application/json"';
+
+export function prefersHtmlAccept(acceptHeader) {
+  const raw = String(acceptHeader || '').trim();
+  if (!raw) return false;
+  let htmlQ = -1;
+  let jsonQ = -1;
+  for (const part of raw.split(',')) {
+    const segs = part.trim().split(';').map((x) => x.trim()).filter(Boolean);
+    if (!segs.length) continue;
+    const type = segs[0].toLowerCase();
+    if (type !== 'text/html' && type !== 'application/json') continue;
+    let q = 1;
+    for (let i = 1; i < segs.length; i++) {
+      const m = /^q\s*=\s*([0-9.]+)$/i.exec(segs[i]);
+      if (m) {
+        const parsed = Number(m[1]);
+        if (Number.isFinite(parsed)) q = Math.max(0, Math.min(1, parsed));
+      }
+    }
+    if (type === 'text/html') htmlQ = Math.max(htmlQ, q);
+    else if (type === 'application/json') jsonQ = Math.max(jsonQ, q);
+  }
+  return htmlQ > 0 && htmlQ >= jsonQ;
+}
+
+export function buildApiDirectoryJson() {
+  return {
+    name: 'Maartens Archief — Public Read-Only Genealogy API',
+    description: 'Open public read-only REST API for historical genealogy data (deceased individuals and public archival records only, filtered server-side under EU GDPR / Dutch AVG).',
+    llms_txt: '/llms.txt',
+    openapi: '/api/openapi.json',
+    endpoints: {
+      tree: '/api/tree',
+      version: '/api/version',
+      person: '/api/persons/{id}',
+      family: '/api/families/{id}',
+      search: '/api/search?q=',
+      connection: '/api/connection?ids=',
+      health: '/api/health',
+    },
+  };
+}
+
+export function buildApiDirectoryHtml({ assetHash = '' } = {}) {
+  const safeHash = /^[a-f0-9]{6,32}$/i.test(String(assetHash || '')) ? String(assetHash) : '';
+  const cssHref = safeHash ? `/styles.css?v=${safeHash}` : '/styles.css';
+  return `<!DOCTYPE html>
+<html lang="nl" class="api-doc-page">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f4f1ea" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#14171c" media="(prefers-color-scheme: dark)">
+  <meta name="description" content="Maartens Archief — Publieke alleen-lezen genealogie-API (openbaar historisch familiearchief).">
+  <title>Maartens Archief — Publieke API</title>
+  <link rel="alternate" type="text/plain" href="/llms.txt" title="LLM &amp; API Guide">
+  <link rel="service-desc" type="application/json" href="/api/openapi.json" title="OpenAPI 3.1 Specification">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%232f6f6d%27/%3E%3Cg fill=%27white%27%3E%3Cpath d=%27M16 5.5L19.4 9.6L16 13.7L12.6 9.6Z%27/%3E%3Cpath d=%27M16 18.3L19.4 22.4L16 26.5L12.6 22.4Z%27/%3E%3Cpath d=%27M5.5 16L9.6 12.6L13.7 16L9.6 19.4Z%27/%3E%3Cpath d=%27M18.3 16L22.4 12.6L26.5 16L22.4 19.4Z%27/%3E%3C/g%3E%3C/svg%3E">
+  <link rel="stylesheet" href="${cssHref}">
+</head>
+<body class="api-doc-page">
+  <main class="api-doc-card">
+    <header class="api-doc-header">
+      <a href="/" class="api-doc-brand">Maartens Archief</a>
+      <h1 class="api-doc-title">Publieke Genealogie-API</h1>
+      <p class="api-doc-subtitle">Alleen-lezen openbare historische gegevens (conform AVG / GDPR)</p>
+    </header>
+
+    <p class="api-doc-lead">
+      Deze publieke REST-API biedt rechtstreekse toegang tot overleden historische personen en openbare archiefbronnen uit Maartens Archief. Vraag dit eindpunt op met <code>Accept: application/json</code> voor de compacte JSON-index.
+    </p>
+    <p class="api-doc-note" lang="en">
+      Public read-only genealogy API serving deceased historical individuals and public archival records only. Request with <code>Accept: application/json</code> (or omit <code>text/html</code>) for the JSON directory.
+    </p>
+
+    <section class="api-doc-section" aria-labelledby="api-docs-heading">
+      <h2 id="api-docs-heading" class="api-doc-section-title">Documentatie &amp; Specificatie</h2>
+      <ul class="api-doc-links">
+        <li><a href="/llms.txt"><code>/llms.txt</code></a> <span>LLM- &amp; API-gids (plain text)</span></li>
+        <li><a href="/api/openapi.json"><code>/api/openapi.json</code></a> <span>OpenAPI 3.1-specificatie (JSON)</span></li>
+      </ul>
+    </section>
+
+    <section class="api-doc-section" aria-labelledby="api-examples-heading">
+      <h2 id="api-examples-heading" class="api-doc-section-title">Publieke voorbeelden</h2>
+      <ul class="api-doc-links">
+        <li><a href="/api/tree"><code>/api/tree</code></a> <span>Volledige publieke stamboomgrafiek (JSON, gzip &amp; ETag)</span></li>
+        <li><a href="/api/search?q=Brands"><code>/api/search?q=Brands</code></a> <span>Zoeken op historische familienaam</span></li>
+        <li><a href="/api/persons/16"><code>/api/persons/16</code></a> <span>Historisch persoonsrecord</span></li>
+        <li><a href="/api/connection?ids=16,17"><code>/api/connection?ids=16,17</code></a> <span>Verwantschapspad tussen twee historische personen</span></li>
+      </ul>
+    </section>
+
+    <footer class="api-doc-footer">
+      <a href="/" class="api-doc-back">&larr; Terug naar de interactieve stamboom</a>
+    </footer>
+  </main>
+</body>
+</html>
+`;
+}
 
 export const ROBOTS_TXT = `# Maartens Archief — Public historical genealogy archive
 # Automated crawling, genealogy research scripts, and LLM agents are welcome
@@ -36,6 +141,7 @@ export function buildLlmsTxt({ privacyContact = '' } = {}) {
 
 ## Machine-Readable API Specification
 
+- Public API discovery pointer (JSON by default, HTML when \`Accept: text/html\`): /api
 - OpenAPI 3.1.0 schema (public read-only endpoints only): /api/openapi.json
 
 ## Recommended Access Pattern for Agents & Bulk Research
@@ -48,6 +154,7 @@ export function buildLlmsTxt({ privacyContact = '' } = {}) {
 
 ## Key Public Read-Only Endpoints
 
+- \`GET /api\` — Lightweight public API discovery index (returns compact JSON by default, or an HTML directory when \`Accept: text/html\` is requested).
 - \`GET /api/tree\` — Full public graph (persons, families, children, stats, featured roots). Supports \`gzip\` and \`ETag\` / \`If-None-Match\` (\`304\`).
 - \`GET /api/version\` — Lightweight opaque revision hash of the public dataset.
 - \`GET /api/persons/{id}\` — Full public record for one deceased person (vital dates/places, events, public evidence citations, public remarks, public media, parents/spouses/children/siblings). Returns \`404\` for both non-existent and privacy-protected IDs.
@@ -143,6 +250,39 @@ export function buildOpenApiSpec({ baseUrl = '' } = {}) {
       { name: 'Media', description: 'Public archival photos, face tags, stored crops, avatars, and thumbnails.' },
     ],
     paths: {
+      '/api': {
+        get: {
+          tags: ['Tree'],
+          operationId: 'getApiDirectory',
+          summary: 'Public read-only API discovery index',
+          description: 'Lightweight, auth-independent discovery pointer for the public read-only API. Returns a compact JSON directory by default, or a minimal HTML directory page when `Accept: text/html` is preferred.',
+          responses: {
+            '200': {
+              description: 'Public API discovery directory (JSON or HTML depending on `Accept`).',
+              headers: {
+                Link: {
+                  description: 'Discovery links to `/llms.txt` and `/api/openapi.json`.',
+                  schema: { type: 'string', example: DISCOVERY_LINK_HEADER },
+                },
+                Vary: {
+                  description: 'Response varies by Accept header.',
+                  schema: { type: 'string', example: 'Accept' },
+                },
+                ...rateLimitHeaders,
+              },
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/ApiDirectoryResponse' },
+                },
+                'text/html': {
+                  schema: { type: 'string' },
+                },
+              },
+            },
+            '429': tooManyRequestsResponse,
+          },
+        },
+      },
       '/api/health': {
         get: {
           tags: ['Tree'],
@@ -519,6 +659,29 @@ export function buildOpenApiSpec({ baseUrl = '' } = {}) {
     },
     components: {
       schemas: {
+        ApiDirectoryResponse: {
+          type: 'object',
+          required: ['name', 'description', 'llms_txt', 'openapi', 'endpoints'],
+          properties: {
+            name: { type: 'string', example: 'Maartens Archief — Public Read-Only Genealogy API' },
+            description: { type: 'string' },
+            llms_txt: { type: 'string', example: '/llms.txt' },
+            openapi: { type: 'string', example: '/api/openapi.json' },
+            endpoints: {
+              type: 'object',
+              additionalProperties: { type: 'string' },
+              example: {
+                tree: '/api/tree',
+                version: '/api/version',
+                person: '/api/persons/{id}',
+                family: '/api/families/{id}',
+                search: '/api/search?q=',
+                connection: '/api/connection?ids=',
+                health: '/api/health',
+              },
+            },
+          },
+        },
         GedcomDate: {
           type: 'string',
           description: 'GEDCOM-style partial or approximate date string (`DD MON YYYY`, `MON YYYY`, `YYYY`, `ABT YYYY`, `BEF YYYY`, `AFT YYYY`, `BET YYYY AND YYYY`), or empty string if unknown.',

@@ -4796,3 +4796,181 @@ body.drawer-open #minimap-canvas {
     padding: 10px 16px 12px;
   }
 }
+
+/* =====================================================================
+   Public API Discovery Page (/api HTML) & <noscript> Fallback Overlay
+   ===================================================================== */
+html.api-doc-page,
+body.api-doc-page {
+  height: auto;
+  min-height: 100vh;
+  min-height: 100dvh;
+  overflow: auto;
+}
+body.api-doc-page {
+  display: flex;
+  flex-direction: column;
+  padding:
+    calc(28px + var(--safe-top))
+    calc(16px + var(--safe-right))
+    calc(28px + var(--safe-bottom))
+    calc(16px + var(--safe-left));
+}
+.noscript-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 250;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  padding:
+    calc(28px + var(--safe-top))
+    calc(16px + var(--safe-right))
+    calc(28px + var(--safe-bottom))
+    calc(16px + var(--safe-left));
+  background: var(--bg);
+  color: var(--text);
+}
+.api-doc-card {
+  width: 100%;
+  max-width: 660px;
+  margin: auto;
+  padding: 26px 28px;
+  background: var(--surface-solid);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: var(--shadow);
+}
+.api-doc-header {
+  padding-bottom: 14px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+.api-doc-brand {
+  display: inline-block;
+  margin-bottom: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--accent);
+  text-decoration: none;
+}
+.api-doc-brand:hover {
+  color: var(--accent-hover);
+  text-decoration: underline;
+}
+.api-doc-title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--text);
+}
+.api-doc-subtitle {
+  margin: 4px 0 0;
+  font-size: 13.5px;
+  color: var(--text-2);
+}
+.api-doc-lead {
+  margin: 0 0 10px;
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--text);
+}
+.api-doc-note {
+  margin: 0 0 18px;
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-2);
+  background: var(--surface-2);
+  border-radius: 10px;
+}
+.api-doc-lead code,
+.api-doc-note code {
+  padding: 1px 5px;
+  font-size: 12.5px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-radius: 5px;
+  white-space: nowrap;
+}
+.api-doc-section {
+  margin-top: 18px;
+}
+.api-doc-section-title {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.api-doc-links {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.api-doc-links li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 13.5px;
+}
+.api-doc-links a {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+  flex-shrink: 0;
+  word-break: break-all;
+}
+.api-doc-links a:hover {
+  color: var(--accent-hover);
+  text-decoration: underline;
+}
+.api-doc-links a code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+}
+.api-doc-links span {
+  color: var(--text-2);
+  font-size: 13px;
+  text-align: right;
+}
+.api-doc-footer {
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.api-doc-back {
+  color: var(--accent);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.api-doc-back:hover {
+  color: var(--accent-hover);
+  text-decoration: underline;
+}
+@media (max-width: 560px) {
+  .api-doc-card {
+    padding: 20px 18px;
+    border-radius: 14px;
+  }
+  .api-doc-links li {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+  }
+  .api-doc-links span {
+    text-align: left;
+  }
+}

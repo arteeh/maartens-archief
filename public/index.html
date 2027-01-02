@@ -8,11 +8,37 @@
   <meta name="theme-color" content="#14171c" media="(prefers-color-scheme: dark)">
   <meta name="application-name" content="Maartens Archief">
   <meta name="apple-mobile-web-app-title" content="Maartens Archief">
+  <meta name="description" content="Maartens Archief — Openbaar historisch familiearchief (genealogie).">
   <title>Maartens Archief — Familieboom</title>
+  <link rel="alternate" type="text/plain" href="/llms.txt" title="LLM &amp; API Guide">
+  <link rel="service-desc" type="application/json" href="/api/openapi.json" title="OpenAPI 3.1 Specification">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%232f6f6d%27/%3E%3Cg fill=%27white%27%3E%3Cpath d=%27M16 5.5L19.4 9.6L16 13.7L12.6 9.6Z%27/%3E%3Cpath d=%27M16 18.3L19.4 22.4L16 26.5L12.6 22.4Z%27/%3E%3Cpath d=%27M5.5 16L9.6 12.6L13.7 16L9.6 19.4Z%27/%3E%3Cpath d=%27M18.3 16L22.4 12.6L26.5 16L22.4 19.4Z%27/%3E%3C/g%3E%3C/svg%3E">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
+  <noscript>
+    <main class="noscript-overlay">
+      <div class="api-doc-card">
+        <header class="api-doc-header">
+          <h1 class="api-doc-title">Maartens Archief</h1>
+          <p class="api-doc-subtitle">Openbaar historisch familiearchief (genealogie)</p>
+        </header>
+        <p class="api-doc-lead">
+          De interactieve stamboomweergave vereist JavaScript. Alle openbare historische gegevens (uitsluitend overleden personen en publieke archiefbronnen, conform AVG/GDPR) zijn rechtstreeks toegankelijk via de publieke alleen-lezen JSON-API:
+        </p>
+        <p class="api-doc-note" lang="en">
+          The interactive family tree viewer requires JavaScript. Public historical genealogy data is directly accessible via the read-only JSON API and agent guide below.
+        </p>
+        <ul class="api-doc-links">
+          <li><a href="/llms.txt"><code>/llms.txt</code></a> <span>LLM- &amp; API-gids (plain text)</span></li>
+          <li><a href="/api/openapi.json"><code>/api/openapi.json</code></a> <span>OpenAPI 3.1-specificatie (JSON)</span></li>
+          <li><a href="/api"><code>/api</code></a> <span>Publieke API-overzichtspagina (JSON / HTML)</span></li>
+          <li><a href="/api/tree"><code>/api/tree</code></a> <span>Volledige publieke stamboomgrafiek (JSON)</span></li>
+          <li><a href="/api/search?q=Brands"><code>/api/search?q=Brands</code></a> <span>Voorbeeldzoekopdracht: Brands</span></li>
+        </ul>
+      </div>
+    </main>
+  </noscript>
   <div id="app">
     <!-- Full-bleed Canvas -->
     <div id="canvas-wrap">
